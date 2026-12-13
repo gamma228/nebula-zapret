@@ -1,11 +1,14 @@
--- Nebula Core Lua Module (nebula-core.lua)
--- Авторское расширение для Умного Оркестратора Nebula:
---   1. nebula_hostkey(desync) — умная группировка CDN-субдоменов (googlevideo.com, ytimg.com,
---      discordapp.net, discord.media, ttvnw.net, cloudflare.com, steamstatic.com и др.),
---      чтобы найденный рабочий рецепт мгновенно применялся ко всем серверам сервиса,
---      а не переобучался заново на каждом rr1---sn-*.googlevideo.com.
---   2. nebula_circular(ctx, desync) — обёртка умной ротации с понятной структурированной
---      телеметрией [NEBULA-ORCH] по конкретному домену для живого монитора в интерфейсе Nebula.
+-- Nebula Adaptive Orchestrator (nebula-core.lua)
+-- Фирменный самообучающийся оркестратор Nebula для WinDivert / winws2:
+--   1. nebula_hostkey(desync) — объединяет субдомены 29 крупных CDN-семейств
+--      (googlevideo.com, ytimg.com, discord.media, discordapp.net, ttvnw.net,
+--      cloudflare.com, steamstatic.com, rbxcdn.com и др.) в один ключ обучения.
+--   2. nebula_orchestrator(ctx, desync) — адаптивный выбор рецептов с рейтингом
+--      побед/отказов (score) для каждого семейства доменов:
+--      - при успехе закрепляет рецепт (LOCK) и повышает его доверие;
+--      - при сбое DPI (RST, ретрансмит, редирект, UDP-дроп) понижает рейтинг
+--        текущего рецепта и выбирает следующий лучший рецепт в кольце;
+--      - отправляет [NEBULA-ORCH] события с именем домена в интерфейс Nebula.
 
 local NEBULA_CDN_FAMILIES = {
 	"googlevideo.com",
@@ -56,8 +59,7 @@ local function nebula_normalize_host(host)
 	return lower
 end
 
--- Умный генератор ключа хоста для оркестратора Nebula.
--- Группирует субдомены крупных CDN в единое семейство, иначе использует standard_hostkey.
+-- Умный ключ хоста Nebula с группировкой CDN-семейств
 function nebula_hostkey(desync)
 	if desync and desync.track and desync.track.hostname then
 		local grouped = nebula_normalize_host(desync.track.hostname)
@@ -71,18 +73,41 @@ function nebula_hostkey(desync)
 	return nil
 end
 
--- Умный оркестратор Nebula (поверх движка circular):
--- запоминает рабочий рецепт на семейство доменов и отправляет структурированные события
--- [NEBULA-ORCH] для живого монитора доменов в окне Nebula.
-function nebula_circular(ctx, desync)
+-- Выбирает следующий лучший рецепт по адаптивному рейтингу (наименьшее число отказов / наивысший score)
+local function nebula_pick_next_strategy(hrec)
+	local total = hrec.ctstrategy
+	local current = hrec.nstrategy or 1
+	if not hrec.nebula_scores then
+		hrec.nebula_scores = {}
+	end
+	-- Понижаем рейтинг провалившегося рецепта
+	hrec.nebula_scores[current] = (hrec.nebula_scores[current] or 0) - 2
+
+	local bestIdx = (current % total) + 1
+	local bestScore = -999999
+
+	-- Ищем среди остальных рецептов (начиная со следующего по порядку) вариант с лучшим рейтингом
+	for step = 1, total - 1 do
+		local candidate = ((current - 1 + step) % total) + 1
+		local score = hrec.nebula_scores[candidate] or 0
+		if score > bestScore then
+			bestScore = score
+			bestIdx = candidate
+		end
+	end
+
+	return bestIdx
+end
+
+-- Главная функция адаптивного оркестратора Nebula
+function nebula_orchestrator(ctx, desync)
 	orchestrate(ctx, desync)
 
 	if not desync.track then
-		DLOG_ERR("nebula_circular: conntrack is missing")
+		DLOG_ERR("nebula_orchestrator: conntrack is missing")
 		return
 	end
 
-	-- Подставляем наш умный генератор ключа по умолчанию
 	if not desync.arg.hostkey then
 		desync.arg.hostkey = "nebula_hostkey"
 	end
@@ -92,7 +117,6 @@ function nebula_circular(ctx, desync)
 		return
 	end
 
-	-- Подсчёт числа стратегий 1..N в плане
 	if not hrec.ctstrategy then
 		local uniq = {}
 		local n
@@ -100,7 +124,7 @@ function nebula_circular(ctx, desync)
 			if instance.arg.strategy then
 				n = tonumber(instance.arg.strategy)
 				if not n or n < 1 then
-					error("nebula_circular: invalid strategy '" .. tostring(instance.arg.strategy) .. "'")
+					error("nebula_orchestrator: invalid strategy '" .. tostring(instance.arg.strategy) .. "'")
 				end
 				uniq[n] = true
 				if instance.arg.final then
@@ -113,13 +137,14 @@ function nebula_circular(ctx, desync)
 			count = count + 1
 		end
 		if count ~= #uniq then
-			error("nebula_circular: strategy numbers must be 1..N without gaps")
+			error("nebula_orchestrator: strategy numbers must be 1..N without gaps")
 		end
 		hrec.ctstrategy = count
+		hrec.nebula_scores = {}
 	end
 
 	if hrec.ctstrategy == 0 then
-		error("nebula_circular: no strategy=N instances found")
+		error("nebula_orchestrator: no strategy=N instances found")
 	end
 
 	local hostLabel = (desync.track and desync.track.hostname and nebula_normalize_host(desync.track.hostname)) or "unknown"
@@ -133,13 +158,17 @@ function nebula_circular(ctx, desync)
 	if hrec.final ~= hrec.nstrategy then
 		local crec = automate_conn_record(desync)
 		local wasChecked = crec.nocheck
-		local prevFails = hrec.failure_counter or 0
 		if automate_failure_check(desync, hrec, crec) then
 			local oldS = hrec.nstrategy
-			hrec.nstrategy = (hrec.nstrategy % hrec.ctstrategy) + 1
+			hrec.nstrategy = nebula_pick_next_strategy(hrec)
+			hrec.nebula_locked_strategy = nil
 			DLOG("[NEBULA-ORCH] ROTATE host=" .. hostLabel .. " from=" .. oldS .. " to=" .. hrec.nstrategy)
-		elseif (not wasChecked) and crec.nocheck and (hrec.failure_counter or 0) == 0 and prevFails >= 0 then
-			if not hrec.nebula_locked_strategy or hrec.nebula_locked_strategy ~= hrec.nstrategy then
+		elseif (not wasChecked) and crec.nocheck and (hrec.failure_counter or 0) == 0 then
+			if not hrec.nebula_scores then
+				hrec.nebula_scores = {}
+			end
+			hrec.nebula_scores[hrec.nstrategy] = math.min(10, (hrec.nebula_scores[hrec.nstrategy] or 0) + 1)
+			if hrec.nebula_locked_strategy ~= hrec.nstrategy then
 				hrec.nebula_locked_strategy = hrec.nstrategy
 				DLOG("[NEBULA-ORCH] LOCK host=" .. hostLabel .. " strategy=" .. hrec.nstrategy)
 			end
@@ -157,4 +186,7 @@ function nebula_circular(ctx, desync)
 	return verdict
 end
 
-DLOG("[NEBULA-ORCH] nebula-core.lua loaded (CDN families: " .. #NEBULA_CDN_FAMILIES .. ")")
+-- Алиас обратной совместимости для пользовательских пресетов
+nebula_circular = nebula_orchestrator
+
+DLOG("[NEBULA-ORCH] Nebula Adaptive Orchestrator loaded (CDN families: " .. #NEBULA_CDN_FAMILIES .. ")")

@@ -125,7 +125,7 @@ public sealed class ZapretEngineService : IDisposable
         }
     }
 
-    /// <summary>Запускает умный оркестратор bol-van (circular) согласно настройкам settings.Orchestrator.</summary>
+    /// <summary>Запускает умный адаптивный оркестратор Nebula согласно настройкам settings.Orchestrator.</summary>
     public async Task<(bool Ok, string Message)> StartSmartOrchestratorAsync(
         NebulaSettings settings,
         CancellationToken cancellationToken = default)

@@ -3,7 +3,7 @@ using Nebula.Core.Models;
 
 namespace Nebula.Core.Engine;
 
-/// <summary>Один рецепт (шаг) внутри кольцевой ротации оркестратора bol-van (circular).</summary>
+/// <summary>Один рецепт (шаг) внутри адаптивного кольца умного оркестратора Nebula.</summary>
 public sealed record OrchestratorRecipe(
     string Id,
     string Name,
@@ -29,8 +29,8 @@ public sealed record LearnedDomainEntry(
     DateTimeOffset UpdatedAt);
 
 /// <summary>
-/// Собирает самообучающийся профиль умного оркестратора Nebula (nebula-core.lua + zapret-auto.lua):
-/// умная группировка CDN-субдоменов, автоматическая ротация рецептов при сбоях DPI и живая телеметрия по доменам.
+/// Собирает самообучающийся профиль умного адаптивного оркестратора Nebula (nebula-core.lua):
+/// умная группировка CDN-семейств, адаптивный рейтинг рецептов при сбоях DPI и живая телеметрия по доменам.
 /// </summary>
 public sealed class OrchestratorBuilder
 {
@@ -206,7 +206,7 @@ public sealed class OrchestratorBuilder
     }
 
     /// <summary>
-    /// Генерирует живой CompiledStrategy для winws2.exe в режиме умного оркестратора circular.
+    /// Генерирует живой CompiledStrategy для winws2.exe в режиме умного адаптивного оркестратора Nebula.
     /// </summary>
     public CompiledStrategy Build(NebulaSettings settings)
     {
@@ -307,12 +307,12 @@ public sealed class OrchestratorBuilder
             args.Add("--new");
         }
 
-        // 3. ГЛАВНЫЙ УМНЫЙ ОРКЕСТРАТОР TCP (nebula_circular с умной CDN-группировкой nebula_hostkey)
+        // 3. ГЛАВНЫЙ УМНЫЙ АДАПТИВНЫЙ ОРКЕСТРАТОР TCP (nebula_orchestrator + nebula_hostkey)
         bool hasNebulaLua = File.Exists(Path.Combine(_paths.LuaDir, "nebula-core.lua"));
-        string orchFunc = hasNebulaLua ? "nebula_circular" : "circular";
+        string orchFunc = hasNebulaLua ? "nebula_orchestrator" : "circular";
         string hostKeyPart = hasNebulaLua && orch.EnableSmartCdnGrouping ? ":hostkey=nebula_hostkey" : string.Empty;
 
-        string circularTcpArg = $"{orchFunc}:fails={fails}:time={window}:retrans={retrans}:inseq=4096:maxseq=32768"
+        string orchTcpArg = $"{orchFunc}:fails={fails}:time={window}:retrans={retrans}:inseq=4096:maxseq=32768"
             + (orch.SendResetOnSilentDrop ? ":reset" : string.Empty)
             + hostKeyPart
             + ":key=nebula_tcp";
@@ -325,7 +325,7 @@ public sealed class OrchestratorBuilder
         args.Add($"--ipset={ipsetAll}");
         args.Add("--import=h");
         args.Add("--in-range=-s34228");
-        args.Add($"--lua-desync={circularTcpArg}");
+        args.Add($"--lua-desync={orchTcpArg}");
 
         // Добавляем все выбранные рецепты с тегами strategy=1..N
         for (int i = 0; i < recipes.Count; i++)

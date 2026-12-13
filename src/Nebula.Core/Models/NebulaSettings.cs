@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Nebula.Core.Models;
 
-/// <summary>Основной режим запуска Nebula: умный оркестратор bol-van или выбранный пресет.</summary>
+/// <summary>Основной режим запуска Nebula: умный оркестратор Nebula или выбранный пресет.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum LaunchMode
 {
@@ -66,7 +66,7 @@ public enum NebulaTheme
     Graphite
 }
 
-/// <summary>Настройки умного оркестратора Nebula (nebula-core.lua + circular).</summary>
+/// <summary>Настройки умного адаптивного оркестратора Nebula (nebula-core.lua).</summary>
 public sealed class OrchestratorSettings
 {
     /// <summary>Умная группировка CDN-субдоменов (googlevideo, ytimg, discord, twitch, steam и др.).</summary>

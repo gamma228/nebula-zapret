@@ -140,7 +140,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                     <TextBlock Text="Телеметрия переключений (--debug=1)" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" />
-                                    <TextBlock Text="Показывает живые ротации circular в ленте ниже" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="Показывает живые переключения и закрепление доменов ниже" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <CheckBox x:Name="VerboseToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" Click="OnToggleChanged" />
                             </Grid>

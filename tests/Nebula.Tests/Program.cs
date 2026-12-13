@@ -66,7 +66,7 @@ internal static class Program
             }
         });
 
-        Run("OrchestratorBuilder generates valid bol-van circular config with contiguous strategies 1..N", () =>
+        Run("OrchestratorBuilder generates valid Nebula Adaptive Orchestrator config with contiguous strategies 1..N", () =>
         {
             var paths = new NebulaPaths(repoRoot, engineRoot);
             var builder = new OrchestratorBuilder(paths);
@@ -87,7 +87,7 @@ internal static class Program
             Assert(compiled.Arguments.Contains("--wf-tcp-in=80,443"), "Circular requires incoming TCP 80,443");
             Assert(compiled.Arguments.Any(a => a.EndsWith("zapret-auto.lua")), "Must load zapret-auto.lua");
             Assert(compiled.Arguments.Any(a => a.EndsWith("nebula-core.lua")), "Must load custom nebula-core.lua");
-            Assert(compiled.Arguments.Any(a => a.Contains("nebula_circular:fails=2:time=45:retrans=2") && a.Contains(":reset") && a.Contains("hostkey=nebula_hostkey")), "Nebula circular detector params mismatch");
+            Assert(compiled.Arguments.Any(a => a.Contains("nebula_orchestrator:fails=2:time=45:retrans=2") && a.Contains(":reset") && a.Contains("hostkey=nebula_hostkey")), "Nebula adaptive orchestrator detector params mismatch");
 
             for (int n = 1; n <= 4; n++)
                 Assert(compiled.Arguments.Any(a => a.EndsWith($":strategy={n}")), $"Missing strategy={n} in circular chain");
@@ -124,6 +124,9 @@ internal static class Program
             var catalog = new StrategyCatalog(paths);
             foreach (var p in catalog.LoadAll())
                 Assert(!p.Name.Contains("bol-van", StringComparison.OrdinalIgnoreCase), $"bol-van leak in preset name: {p.Name}");
+
+            var readme = File.ReadAllText(Path.Combine(repoRoot, "README.md"));
+            Assert(!readme.Contains("bol-van", StringComparison.OrdinalIgnoreCase), "README must not brand orchestrator as bol-van");
         });
 
         Run("BypassTuning overrides Fake TLS/QUIC blobs, scales repeats, and appends extra flags", () =>

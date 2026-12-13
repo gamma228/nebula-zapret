@@ -145,10 +145,10 @@ public sealed class StrategyCatalog
     {
         var list = new List<StrategyInfo>();
 
-        // 1. 8 фирменных пресетов Nebula (включая умные оркестраторы bol-van circular)
+        // 1. 8 фирменных пресетов Nebula (включая адаптивные умные оркестраторы)
         list.AddRange(BuildNebulaSignaturePresets());
 
-        // 2. 24 стратегии Flowseal 2.0.0 из engine\strategies\*.bat
+        // 2. 24 базовые стратегии из engine\strategies\*.bat
         if (Directory.Exists(_paths.StrategiesDir))
         {
             foreach (var file in Directory.EnumerateFiles(_paths.StrategiesDir, "*.bat"))
@@ -178,7 +178,8 @@ public sealed class StrategyCatalog
                     Category = "Свои",
                     RawArguments = custom.RawArguments.Trim(),
                     IsCustom = true,
-                    IsSmartOrchestrator = custom.RawArguments.Contains("circular", StringComparison.OrdinalIgnoreCase),
+                    IsSmartOrchestrator = custom.RawArguments.Contains("nebula_orchestrator", StringComparison.OrdinalIgnoreCase)
+                        || custom.RawArguments.Contains("circular", StringComparison.OrdinalIgnoreCase),
                     UsesTcpTimestamps = custom.RawArguments.Contains("tcp_ts=", StringComparison.OrdinalIgnoreCase),
                     SortOrder = 200 + idx++
                 });
@@ -191,7 +192,7 @@ public sealed class StrategyCatalog
             .ToList();
     }
 
-    /// <summary>Фирменные пресеты Nebula, объединяющие лучшие техники bol-van/zapret2, NetZapret V14 и Flowseal 2.0.</summary>
+    /// <summary>Фирменные пресеты Nebula с адаптивным оркестратором, QUIC v2, YouTube 4K и белыми SNI.</summary>
     private static IReadOnlyList<StrategyInfo> BuildNebulaSignaturePresets()
     {
         const string CommonHeader =
@@ -234,7 +235,7 @@ public sealed class StrategyCatalog
                     "--lua-init=@\"%LUA%blobs.lua\" --lua-init=@\"%LUA%zapret-lib.lua\" --lua-init=@\"%LUA%zapret-antidpi.lua\" --lua-init=@\"%LUA%zapret-auto.lua\" --lua-init=@\"%LUA%nebula-core.lua\" --lua-init=@\"%LUA%quic-upgrade.lua\" " +
                     Templates + DiscordSections +
                     "--name=\"Nebula Auto-Pilot TCP\" --filter-tcp=80,443,8443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --ipset=\"%LISTS%ipset-all.txt\" --import=h --in-range=-s34228 " +
-                    "--lua-desync=nebula_circular:fails=3:time=60:retrans=3:inseq=4096:maxseq=32768:reset:hostkey=nebula_hostkey:key=nb_tcp " +
+                    "--lua-desync=nebula_orchestrator:fails=3:time=60:retrans=3:inseq=4096:maxseq=32768:reset:hostkey=nebula_hostkey:key=nb_tcp " +
                     "--payload=tls_client_hello " +
                     "--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6:strategy=1 --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=6:strategy=1 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:strategy=1 " +
                     "--lua-desync=fake:blob=tls_google:tcp_ts=-600000:repeats=6:strategy=2 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero:strategy=2 " +
@@ -248,7 +249,7 @@ public sealed class StrategyCatalog
                     "--lua-desync=multisplit:pos=method+2:strategy=4 " +
                     "--lua-desync=multidisorder:pos=method+2:strategy=5 --new " +
                     "--name=\"Nebula Auto-Pilot QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=quic_initial " +
-                    "--lua-desync=nebula_circular:fails=3:time=60:udp_out=4:udp_in=1:hostkey=nebula_hostkey:key=nb_udp " +
+                    "--lua-desync=nebula_orchestrator:fails=3:time=60:udp_out=4:udp_in=1:hostkey=nebula_hostkey:key=nb_udp " +
                     "--lua-desync=fake:blob=quic_google2:repeats=4:strategy=1 --lua-desync=udplen:increment=32:min=1200:max=1300:strategy=1 " +
                     "--lua-desync=quic_upgrade:strategy=2 --lua-desync=fake:blob=quic_google3:repeats=6:strategy=2 " +
                     "--lua-desync=fake:blob=quic_4pda:repeats=6:strategy=3 --new " +
@@ -273,7 +274,7 @@ public sealed class StrategyCatalog
                     "--lua-init=@\"%LUA%blobs.lua\" --lua-init=@\"%LUA%zapret-lib.lua\" --lua-init=@\"%LUA%zapret-antidpi.lua\" --lua-init=@\"%LUA%zapret-auto.lua\" --lua-init=@\"%LUA%nebula-core.lua\" " +
                     Templates + DiscordSections +
                     "--name=\"Nebula Lite TCP\" --filter-tcp=80,443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --in-range=-s34228 " +
-                    "--lua-desync=nebula_circular:fails=2:time=45:retrans=2:reset:hostkey=nebula_hostkey:key=nb_lite " +
+                    "--lua-desync=nebula_orchestrator:fails=2:time=45:retrans=2:reset:hostkey=nebula_hostkey:key=nb_lite " +
                     "--payload=tls_client_hello " +
                     "--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=5:strategy=1 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:strategy=1 " +
                     "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-600000:ip_id=zero:strategy=2 " +
