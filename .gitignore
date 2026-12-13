@@ -1,0 +1,22 @@
+# .NET build artifacts (keep engine/bin/!)
+src/**/bin/
+src/**/obj/
+tests/**/bin/
+tests/**/obj/
+dist/
+*.user
+*.suo
+*.cache
+.vs/
+
+# Runtime & personal Nebula data
+config/nebula.json
+logs/
+*.log
+*.bak
+*.tmp
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

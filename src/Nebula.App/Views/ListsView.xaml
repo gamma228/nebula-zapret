@@ -1,0 +1,116 @@
+<UserControl x:Class="Nebula.App.Views.ListsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock Text="Списки и сервисы" Style="{StaticResource PageTitleStyle}" />
+                <TextBlock Text="Выбирайте готовые наборы доменов, добавляйте свои сайты и исключайте российские сервисы" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" />
+            </StackPanel>
+            <Button x:Name="SaveApplyBtn"
+                    Content="Сохранить и применить"
+                    Style="{StaticResource PrimaryButton}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Click="OnSaveApplyClick" />
+        </Grid>
+
+        <!-- Main Two-Column Content -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="360" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: Built-in Service Packs -->
+            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="14">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="2,0,0,10">
+                        <TextBlock Text="Наборы сервисов" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock Text="Добавляются в list-general-user.txt автоматически" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="PacksPanel" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <!-- Right: Custom Domains + Exclusions -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="14" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Custom Bypass Domains -->
+                <Border Grid.Row="0" Style="{StaticResource CardStyle}" Padding="14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                            <TextBlock Text="Мои домены для обхода" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="По одному домену на строку (можно вставлять полные ссылки https://...)" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <TextBox x:Name="CustomBypassBox" Grid.Row="1" Style="{StaticResource NebulaEditorBox}" />
+                    </Grid>
+                </Border>
+
+                <!-- Excluded Domains -->
+                <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="Исключения (всегда напрямую)" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="Банки, Госуслуги и локальные домены, которых обход не должен касаться" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <Button Content="+ Банки и Госуслуги"
+                                    Style="{StaticResource SecondaryButton}"
+                                    Padding="10,5"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Click="OnAddRuExclusionsClick" />
+                        </Grid>
+                        <TextBox x:Name="ExcludeBox" Grid.Row="1" Style="{StaticResource NebulaEditorBox}" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- Bottom Bar: IPSet Status & Online Update -->
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="14,12" Margin="0,14,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="IpSetInfoTitle" Text="IP-набор ipset-all.txt" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                    <TextBlock x:Name="IpSetInfoSub" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="UpdateIpSetBtn" Content="Обновить IPSet из GitHub" Style="{StaticResource SecondaryButton}" Click="OnUpdateIpSetClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,0 +1,24 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Build Nebula (Release)
+        run: dotnet build src/Nebula.App/Nebula.App.csproj -c Release -o dist/Nebula
+
+      - name: Run unit tests
+        run: dotnet run --project tests/Nebula.Tests/Nebula.Tests.csproj -c Release

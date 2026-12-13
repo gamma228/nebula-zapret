@@ -1,0 +1,85 @@
+<UserControl x:Class="Nebula.App.Views.NetworkView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,16">
+            <StackPanel Margin="0,0,0,14">
+                <TextBlock Text="Диагностика" Style="{StaticResource PageTitleStyle}" />
+                <TextBlock Text="Пошаговый разбор блокировки любого сайта и проверка системного окружения" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" />
+            </StackPanel>
+
+            <!-- 1. Site Doctor -->
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="Доктор сайта (DNS → TCP :443 → TLS / DPI → HTTP)" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10" />
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ProbeHostBox" Text="youtube.com" Style="{StaticResource NebulaTextBox}" KeyDown="OnProbeHostKeyDown" />
+                        <Button x:Name="ProbeRunBtn" Grid.Column="1" Content="Проверить" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Click="OnProbeRunClick" />
+                    </Grid>
+
+                    <!-- Quick Test Chips -->
+                    <WrapPanel Margin="0,0,0,12">
+                        <Button Content="youtube.com" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="0,0,6,6" Click="OnQuickHostClick" />
+                        <Button Content="redirector.googlevideo.com" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="0,0,6,6" Click="OnQuickHostClick" />
+                        <Button Content="discord.com" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="0,0,6,6" Click="OnQuickHostClick" />
+                        <Button Content="cdn.discordapp.com" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="0,0,6,6" Click="OnQuickHostClick" />
+                        <Button Content="cloudflare.com" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="0,0,6,6" Click="OnQuickHostClick" />
+                        <Button Content="instagram.com" Style="{StaticResource SecondaryButton}" Padding="10,4" Margin="0,0,6,6" Click="OnQuickHostClick" />
+                    </WrapPanel>
+
+                    <!-- 4 Stage Cards -->
+                    <UniformGrid Columns="4" Margin="0,0,0,10">
+                        <Border Style="{StaticResource SubCardStyle}" Margin="0,0,6,0" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="1. DNS" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                <TextBlock x:Name="StageDnsVal" Text="—" FontFamily="{StaticResource MonoFont}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubCardStyle}" Margin="3,0,3,0" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="2. TCP :443" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                <TextBlock x:Name="StageTcpVal" Text="—" FontFamily="{StaticResource MonoFont}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubCardStyle}" Margin="3,0,3,0" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="3. TLS (DPI)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                <TextBlock x:Name="StageTlsVal" Text="—" FontFamily="{StaticResource MonoFont}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubCardStyle}" Margin="6,0,0,0" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="4. HTTP" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                <TextBlock x:Name="StageHttpVal" Text="—" FontFamily="{StaticResource MonoFont}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+
+                    <TextBlock x:Name="ProbeVerdictText" Text="Выберите домен выше или введите свой, чтобы точно увидеть, на каком этапе происходит блокировка." FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- 2. System Environment Audit -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="Аудит системы и конфликтов" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="Проверка прав, файлов Zapret 2, службы BFE, TCP Timestamps, DoH в браузерах и сторонних служб" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="Включить TCP Timestamps" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnEnableTcpTimestampsClick" />
+                            <Button x:Name="AuditBtn" Content="Обновить аудит" Style="{StaticResource SecondaryButton}" Click="OnRunAuditClick" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel x:Name="AuditListPanel" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

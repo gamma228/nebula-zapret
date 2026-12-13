@@ -1,0 +1,101 @@
+using System.Net.NetworkInformation;
+
+namespace Nebula.Core.Engine;
+
+/// <summary>
+/// Nebula Sentinel — фоновый сторож стабильности:
+/// 1) отслеживает пробуждение Windows из сна (PowerModeChanged);
+/// 2) отслеживает смену/восстановление сети (NetworkAvailabilityChanged);
+/// 3) автоматически перезапускает движок при неожиданном сбое (Faulted), если защита активна.
+/// </summary>
+public sealed class NebulaSentinelService : IDisposable
+{
+    private readonly ZapretEngineService _engine;
+    private readonly Func<bool> _isEnabled;
+    private readonly Func<Task> _recoverAction;
+
+    private DateTimeOffset _lastRecovery = DateTimeOffset.MinValue;
+    private bool _userWantsRunning;
+    private bool _disposed;
+
+    public int RecoveryCount { get; private set; }
+    public event Action<string>? RecoveryTriggered;
+
+    public NebulaSentinelService(
+        ZapretEngineService engine,
+        Func<bool> isEnabled,
+        Func<Task> recoverAction)
+    {
+        _engine = engine;
+        _isEnabled = isEnabled;
+        _recoverAction = recoverAction;
+
+        _engine.StatusChanged += OnStatusChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+    }
+
+    public void NotifyUserIntent(bool shouldRun) => _userWantsRunning = shouldRun;
+
+    /// <summary>Вызывается из окна приложения при пробуждении Windows из сна.</summary>
+    public void NotifySystemResume()
+    {
+        if (_userWantsRunning && _isEnabled())
+            _ = TriggerRecoveryAsync("выход ПК из режима сна");
+    }
+
+    private void OnStatusChanged(EngineStatusSnapshot status)
+    {
+        if (status.State == EngineState.Running)
+            _userWantsRunning = true;
+        else if (status.State == EngineState.Stopped)
+            _userWantsRunning = false;
+        else if (status.State == EngineState.Faulted && _userWantsRunning && _isEnabled())
+            _ = TriggerRecoveryAsync("аварийное завершение процесса");
+    }
+
+    private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        if (e.IsAvailable && _userWantsRunning && _isEnabled())
+            _ = TriggerRecoveryAsync("восстановление сетевого подключения");
+    }
+
+    private async Task TriggerRecoveryAsync(string reason)
+    {
+        if (_disposed)
+            return;
+
+        // Анти-дребезг: не чаще 1 раза в 15 секунд
+        var now = DateTimeOffset.Now;
+        if (now - _lastRecovery < TimeSpan.FromSeconds(15))
+            return;
+
+        _lastRecovery = now;
+        await Task.Delay(2500).ConfigureAwait(false);
+        if (_disposed || !_userWantsRunning || !_isEnabled())
+            return;
+
+        RecoveryCount++;
+        var msg = $"Nebula Sentinel: автовосстановление обхода ({reason}).";
+        _engine.Log(LogLevel.Info, "Sentinel", msg);
+        RecoveryTriggered?.Invoke(msg);
+
+        try
+        {
+            await _recoverAction().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _engine.Log(LogLevel.Warning, "Sentinel", $"Сбой автовосстановления: {ex.GetBaseException().Message}");
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _engine.StatusChanged -= OnStatusChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+    }
+}

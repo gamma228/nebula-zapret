@@ -1,0 +1,273 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Nebula.Core.Models;
+
+/// <summary>Основной режим запуска Nebula: умный оркестратор bol-van или выбранный пресет.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum LaunchMode
+{
+    SmartOrchestrator,
+    Preset
+}
+
+/// <summary>Режим фильтрации игровых портов (1024-65535).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GameFilterMode
+{
+    Disabled,
+    All,
+    Tcp,
+    Udp
+}
+
+/// <summary>Режим обхода замедления YouTube (googlevideo.com) через wssize + Lua.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum YoutubeWsMode
+{
+    Disabled,
+    WsDisorder,
+    WsDisorder2,
+    WsFake
+}
+
+/// <summary>Режим фильтрации по IP-списку ipset-all.txt.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum IpSetMode
+{
+    Loaded,
+    None,
+    Any
+}
+
+/// <summary>Интенсивность повторов fake-пакетов.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum RepeatsProfile
+{
+    Light,
+    Normal,
+    Aggressive
+}
+
+/// <summary>Режим обработки QUIC (UDP 443).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum QuicBypassMode
+{
+    Standard,
+    UpgradeV2,
+    Disabled
+}
+
+/// <summary>Визуальная тема интерфейса Nebula.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NebulaTheme
+{
+    Obsidian,
+    Graphite
+}
+
+/// <summary>Настройки умного оркестратора Nebula (nebula-core.lua + circular).</summary>
+public sealed class OrchestratorSettings
+{
+    /// <summary>Умная группировка CDN-субдоменов (googlevideo, ytimg, discord, twitch, steam и др.).</summary>
+    public bool EnableSmartCdnGrouping { get; set; } = true;
+    /// <summary>Сколько сбоев подряд нужно для переключения домена на следующую стратегию (fails=N).</summary>
+    public int FailsThreshold { get; set; } = 3;
+
+    /// <summary>Окно времени в секундах для счётчика сбоев (time=N).</summary>
+    public int WindowSeconds { get; set; } = 60;
+
+    /// <summary>Сколько TCP-ретрансмитов подряд считать тихим дропом DPI (retrans=N).</summary>
+    public int RetransThreshold { get; set; } = 3;
+
+    /// <summary>Посылать локальный RST при тихом дропе, чтобы браузер мгновенно повторил запрос по новой стратегии (reset).</summary>
+    public bool SendResetOnSilentDrop { get; set; } = true;
+
+    /// <summary>Включить отдельную ротацию circular для UDP/QUIC (порт 443).</summary>
+    public bool EnableUdpOrchestrator { get; set; } = true;
+
+    /// <summary>Сохранять выделенные профили Discord Voice и Discord Media поверх оркестратора.</summary>
+    public bool DedicatedDiscordProfiles { get; set; } = true;
+
+    /// <summary>Включить подробный вывод (--debug=1) для живого монитора переключений оркестратора.</summary>
+    public bool VerboseOrchestratorLog { get; set; } = true;
+
+    /// <summary>Упорядоченный список рецептов в кольце ротации circular.</summary>
+    public List<string> EnabledRecipes { get; set; } =
+    [
+        "alt11-sferum",
+        "google-disorder",
+        "hostfakesplit",
+        "youtube-zero4",
+        "badseq-no-ts",
+        "white-sni-max"
+    ];
+}
+
+/// <summary>Гибкие переопределения параметров обхода (подделки SNI, повторы, QUIC, доп. флаги).</summary>
+public sealed class BypassTuningSettings
+{
+    /// <summary>Переопределение TLS fake blob ("default" — как в пресете, либо имя из blobs.lua).</summary>
+    public string TlsFakeBlob { get; set; } = "default";
+
+    /// <summary>Переопределение QUIC fake blob ("default" — как в пресете, либо имя из blobs.lua).</summary>
+    public string QuicFakeBlob { get; set; } = "default";
+
+    /// <summary>Интенсивность повторов fake-пакетов.</summary>
+    public RepeatsProfile RepeatsProfile { get; set; } = RepeatsProfile.Normal;
+
+    /// <summary>Режим обработки QUIC (UDP 443).</summary>
+    public QuicBypassMode QuicMode { get; set; } = QuicBypassMode.UpgradeV2;
+
+    /// <summary>Включить --debug=1 для winws2.exe.</summary>
+    public bool EnableDebugLog { get; set; } = false;
+
+    /// <summary>Произвольные дополнительные аргументы winws2.exe (для опытных пользователей).</summary>
+    public string ExtraArguments { get; set; } = string.Empty;
+}
+
+/// <summary>Пользовательская стратегия обхода DPI.</summary>
+public sealed record CustomStrategyDefinition
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public string Description { get; init; } = string.Empty;
+    public required string RawArguments { get; init; }
+}
+
+/// <summary>Сохраняемые настройки приложения Nebula.</summary>
+public sealed class NebulaSettings
+{
+    public LaunchMode LaunchMode { get; set; } = LaunchMode.SmartOrchestrator;
+    public string ActiveScenarioId { get; set; } = "universal";
+    public string SelectedStrategyId { get; set; } = "nebula-universal-v14";
+    public bool EnableSentinelAutoHeal { get; set; } = true;
+    public GameFilterMode GameFilterMode { get; set; } = GameFilterMode.All;
+    public string GameFilterTcpPorts { get; set; } = "1024-65535";
+    public string GameFilterUdpPorts { get; set; } = "1024-65535";
+    public YoutubeWsMode YoutubeWsMode { get; set; } = YoutubeWsMode.WsDisorder;
+    public IpSetMode IpSetMode { get; set; } = IpSetMode.Loaded;
+    public List<string> EnabledServicePacks { get; set; } = ["youtube", "discord", "cloudflare"];
+    public bool AutoStartBypassOnLaunch { get; set; } = false;
+    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool StartMinimized { get; set; } = false;
+    public bool AutoEnableTcpTimestamps { get; set; } = true;
+    public NebulaTheme Theme { get; set; } = NebulaTheme.Obsidian;
+    public OrchestratorSettings Orchestrator { get; set; } = new();
+    public BypassTuningSettings Tuning { get; set; } = new();
+    public List<CustomStrategyDefinition> CustomStrategies { get; set; } = [];
+}
+
+/// <summary>Централизованные пути приложения и движка Zapret 2.</summary>
+public sealed class NebulaPaths
+{
+    public string AppRoot { get; }
+    public string EngineRoot { get; }
+    public string BinDir => Path.Combine(EngineRoot, "bin");
+    public string LuaDir => Path.Combine(EngineRoot, "lua");
+    public string ListsDir => Path.Combine(EngineRoot, "lists");
+    public string StrategiesDir => Path.Combine(EngineRoot, "strategies");
+    public string TargetsFile => Path.Combine(EngineRoot, "targets.txt");
+    public string ConfigDir => Path.Combine(AppRoot, "config");
+    public string LogsDir => Path.Combine(AppRoot, "logs");
+    public string SettingsPath => Path.Combine(ConfigDir, "nebula.json");
+    public string WinWs2Path => Path.Combine(BinDir, "winws2.exe");
+    public string CygwinPath => Path.Combine(BinDir, "cygwin1.dll");
+    public string WinDivertDllPath => Path.Combine(BinDir, "WinDivert.dll");
+    public string WinDivertSysPath => Path.Combine(BinDir, "WinDivert64.sys");
+
+    public NebulaPaths(string appRoot, string? engineRoot = null)
+    {
+        AppRoot = Path.GetFullPath(appRoot);
+        EngineRoot = Path.GetFullPath(engineRoot ?? ResolveEngineRoot(AppRoot));
+    }
+
+    public static NebulaPaths Detect()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        return new NebulaPaths(baseDir, ResolveEngineRoot(baseDir));
+    }
+
+    private static string ResolveEngineRoot(string startDir)
+    {
+        var direct = Path.Combine(startDir, "engine");
+        if (Directory.Exists(direct))
+            return direct;
+
+        var current = new DirectoryInfo(startDir);
+        for (int i = 0; i < 6 && current.Parent is not null; i++)
+        {
+            current = current.Parent;
+            var candidate = Path.Combine(current.FullName, "engine");
+            if (Directory.Exists(candidate))
+                return candidate;
+        }
+
+        return direct;
+    }
+
+    public void EnsureDirectories()
+    {
+        Directory.CreateDirectory(ConfigDir);
+        Directory.CreateDirectory(LogsDir);
+    }
+}
+
+/// <summary>Атомарное чтение и запись настроек Nebula в JSON.</summary>
+public sealed class SettingsStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
+    private readonly string _settingsPath;
+
+    public SettingsStore(string settingsPath)
+    {
+        _settingsPath = settingsPath;
+    }
+
+    public NebulaSettings Load()
+    {
+        try
+        {
+            if (!File.Exists(_settingsPath))
+                return new NebulaSettings();
+
+            var json = File.ReadAllText(_settingsPath);
+            var loaded = JsonSerializer.Deserialize<NebulaSettings>(json, JsonOptions);
+            if (loaded is null)
+                return new NebulaSettings();
+
+            loaded.Orchestrator ??= new OrchestratorSettings();
+            loaded.Tuning ??= new BypassTuningSettings();
+            loaded.CustomStrategies ??= [];
+            loaded.EnabledServicePacks ??= ["youtube", "discord", "cloudflare"];
+            return loaded;
+        }
+        catch
+        {
+            return new NebulaSettings();
+        }
+    }
+
+    public void Save(NebulaSettings settings)
+    {
+        var dir = Path.GetDirectoryName(_settingsPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        var temp = _settingsPath + ".tmp";
+        var json = JsonSerializer.Serialize(settings, JsonOptions);
+        File.WriteAllText(temp, json);
+        File.Move(temp, _settingsPath, overwrite: true);
+    }
+
+    public string Serialize(NebulaSettings settings) => JsonSerializer.Serialize(settings, JsonOptions);
+
+    public NebulaSettings? Deserialize(string json) => JsonSerializer.Deserialize<NebulaSettings>(json, JsonOptions);
+}

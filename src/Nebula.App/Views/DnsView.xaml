@@ -1,0 +1,142 @@
+<UserControl x:Class="Nebula.App.Views.DnsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,16">
+            <!-- Header -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                    <TextBlock Text="DNS и пины hosts" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock Text="Тест скорости DNS (UDP + DoH), шифрование Windows 11 DoH, настройка IPv4/IPv6 и безопасные пины hosts"
+                               Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BenchDnsBtn" Content="Тест скорости DNS" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="OnBenchmarkDnsClick" />
+                    <Button Content="Очистить кэш DNS" Style="{StaticResource SecondaryButton}" Click="OnFlushDnsClick" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Adapter + DoH/IPv6 Options -->
+            <Border Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,14">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Сетевой адаптер" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <ComboBox x:Name="AdapterCombo" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnAdapterChanged" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Обновить" Style="{StaticResource SecondaryButton}" VerticalAlignment="Bottom" Margin="10,0,0,0" Click="OnRefreshAdaptersClick" />
+                    </Grid>
+
+                    <TextBlock x:Name="AdapterStatusText" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,12" />
+
+                    <UniformGrid Columns="3">
+                        <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="0,0,6,0">
+                            <Grid>
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="На все адаптеры" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Wi-Fi + Ethernet сразу" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                </StackPanel>
+                                <CheckBox x:Name="AllAdaptersToggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="3,0,3,0">
+                            <Grid>
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="Шифрование DoH" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Windows 11 Native DoH" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                </StackPanel>
+                                <CheckBox x:Name="NativeDohToggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" IsChecked="True" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="6,0,0,0">
+                            <Grid>
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="Задать IPv6 DNS" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Если провайдер даёт IPv6" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                </StackPanel>
+                                <CheckBox x:Name="Ipv6Toggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" />
+                            </Grid>
+                        </Border>
+                    </UniformGrid>
+                </StackPanel>
+            </Border>
+
+            <!-- DNS Providers + Live Speed Results -->
+            <Border Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,14">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="Провайдеры DNS" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock x:Name="DnsBenchSummary" Text="Нажмите «Тест скорости DNS», чтобы найти самый быстрый рабочий сервер у вашего провайдера" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel x:Name="ProvidersPanel" />
+                </StackPanel>
+            </Border>
+
+            <!-- Custom DNS Box -->
+            <Border Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="Свой произвольный DNS + DoH" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="CustomDns1Box" Grid.Column="0" Style="{StaticResource NebulaTextBox}" Text="1.1.1.1" ToolTip="Основной IPv4 DNS" />
+                        <TextBox x:Name="CustomDns2Box" Grid.Column="2" Style="{StaticResource NebulaTextBox}" Text="1.0.0.1" ToolTip="Резервный IPv4 DNS" />
+                        <TextBox x:Name="CustomDohBox" Grid.Column="4" Style="{StaticResource NebulaTextBox}" Text="https://cloudflare-dns.com/dns-query" ToolTip="HTTPS-шаблон DoH (необязательно)" />
+                        <Button Grid.Column="6" Content="Применить свой DNS" Style="{StaticResource SecondaryButton}" Click="OnApplyCustomDnsClick" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Safe Hosts Pin Editor -->
+            <Border Style="{StaticResource CardStyle}" Padding="16">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="Пины в файле hosts (изолированный блок Nebula)" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="Изменяется только секция # BEGIN NEBULA … # END NEBULA с автоматическим резервным копированием" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Content="Сохранить hosts" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnSaveHostsClick" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="160" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="180" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="HostIpBox" Grid.Column="0" Style="{StaticResource NebulaTextBox}" Text="104.16.132.229" ToolTip="IP-адрес" />
+                        <TextBox x:Name="HostDomainBox" Grid.Column="2" Style="{StaticResource NebulaTextBox}" Text="example.com" ToolTip="Домен" />
+                        <TextBox x:Name="HostCommentBox" Grid.Column="4" Style="{StaticResource NebulaTextBox}" Text="Заметка" ToolTip="Комментарий" />
+                        <Button Grid.Column="6" Content="+ Добавить" Style="{StaticResource SecondaryButton}" Click="OnAddHostPinClick" />
+                    </Grid>
+
+                    <StackPanel x:Name="HostPinsPanel" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

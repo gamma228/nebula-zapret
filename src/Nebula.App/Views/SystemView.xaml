@@ -1,0 +1,124 @@
+<UserControl x:Class="Nebula.App.Views.SystemView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,16">
+            <StackPanel Margin="0,0,0,16">
+                <TextBlock Text="Система и настройки" Style="{StaticResource PageTitleStyle}" />
+                <TextBlock Text="Поведение приложения, оформление, обслуживание драйвера WinDivert и лицензии" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" />
+            </StackPanel>
+
+            <!-- Behavior Card -->
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="Поведение приложения" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
+
+                    <Grid Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="Nebula Sentinel — автовосстановление после сна и сбоев" FontSize="13.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="Автоматически перезапускает обход при пробуждении ПК, смене Wi-Fi/Ethernet или обрыве движка" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="SentinelToggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" Click="OnSettingToggled" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="Запускать обход автоматически при открытии Nebula" FontSize="13.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="Сразу поднимает выбранную стратегию после старта программы" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoBypassToggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" Click="OnSettingToggled" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="Сворачивать в системный трей при закрытии окна" FontSize="13.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="Обход продолжает работать в фоне; полный выход доступен из меню трея" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="TrayOnCloseToggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" Click="OnSettingToggled" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="Автоматически включать TCP Timestamps" FontSize="13.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="Необходимо для стратегий ALT11 и других профилей с tcp_ts=-600000" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoTsToggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" Click="OnSettingToggled" />
+                    </Grid>
+
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Запускать окно свёрнутым в трей" FontSize="13.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="Удобно при использовании вместе с автозапуском Windows" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="StartMinimizedToggle" Style="{StaticResource NebulaToggle}" HorizontalAlignment="Right" Click="OnSettingToggled" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Appearance & Custom GameFilter Ports -->
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Тема оформления" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
+                        <ComboBox x:Name="ThemeCombo" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnThemeChanged">
+                            <ComboBoxItem Content="Nebula Obsidian (космический индиго)" />
+                            <ComboBoxItem Content="Graphite Minimal (строгий графит)" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Порты игрового фильтра (TCP / UDP)" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="GamePortsBox" Style="{StaticResource NebulaTextBox}" />
+                            <Button Grid.Column="2" Content="Применить" Style="{StaticResource SecondaryButton}" Click="OnSavePortsClick" />
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Engine Maintenance & Security -->
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="Обслуживание и Windows Defender" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10" />
+                    <TextBlock x:Name="DefenderStatusText" Text="Статус исключения Defender: проверяю…" FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,12" />
+
+                    <WrapPanel>
+                        <Button x:Name="DefenderBtn" Content="Добавить папку Nebula в исключения Defender" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnAddDefenderClick" />
+                        <Button Content="Сбросить драйвер WinDivert / Monkey" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnResetWinDivertClick" />
+                        <Button Content="Открыть папку Nebula" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnOpenFolderClick" />
+                        <Button Content="Экспорт настроек" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnExportConfigClick" />
+                        <Button Content="Импорт настроек" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnImportConfigClick" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- About & Licenses -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock Text="О программе Nebula 2.0" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
+                    <TextBlock Text="Свободный настольный клиент для обхода DPI на базе Zapret 2 (MIT). Без телеметрии, без скрытых фоновых служб — только локальное управление winws2.exe, списками и сетевыми инструментами."
+                               FontSize="12.5"
+                               Foreground="{DynamicResource InkSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,8" />
+                    <TextBlock Text="Используемые открытые компоненты: bol-van/zapret2 (MIT), Flowseal/zapret-discord-youtube 2.0.0 (MIT), basil00/WinDivert (LGPLv3/GPLv2). Вдохновлено архитектурой RixyPow/netzapret (MIT)."
+                               FontSize="12"
+                               Foreground="{DynamicResource InkMutedBrush}"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

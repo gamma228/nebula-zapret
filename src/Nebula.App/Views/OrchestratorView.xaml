@@ -1,0 +1,178 @@
+<UserControl x:Class="Nebula.App.Views.OrchestratorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,16">
+            <!-- Header -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                    <TextBlock Text="Умный оркестратор Nebula" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock Text="Самообучающийся автопилот (nebula-core.lua): подбирает рецепт отдельно для каждого сайта и CDN-семейства без перезапуска"
+                               Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button x:Name="ActivateOrchBtn"
+                        Grid.Column="1"
+                        Content="Запустить оркестратор"
+                        Style="{StaticResource PrimaryButton}"
+                        VerticalAlignment="Center"
+                        Click="OnActivateOrchestratorClick" />
+            </Grid>
+
+            <!-- Quick Sensitivity Profiles -->
+            <Border Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Профиль реакции на блокировки DPI" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock x:Name="ProfileSummaryText" Text="Сбалансированный: 3 сбоя / 60 сек · 3 ретрансмита · быстрый RST включён" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,3,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Быстрая реакция" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnFastProfileClick" ToolTip="fails=2, time=45s, retrans=2, reset=on" />
+                        <Button Content="Сбалансированный" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnBalancedProfileClick" ToolTip="fails=3, time=60s, retrans=3, reset=on" />
+                        <Button Content="Бережный" Style="{StaticResource SecondaryButton}" Click="OnGentleProfileClick" ToolTip="fails=5, time=90s, retrans=4, reset=off" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Split: Left = Recipe Rotation Ring, Right = Detector Settings & Live Telemetry -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="380" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Ordered Circular Chain -->
+                <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="16">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Кольцо стратегий (порядок ротации)" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="При сбое DPI оркестратор автоматически переключает домен на следующий рецепт по списку" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel x:Name="RecipesPanel" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Right: Detector Tuning + Live Events -->
+                <StackPanel Grid.Column="2">
+                    <Border Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Параметры детектора сбоев" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
+
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Сбоев до переключения (fails)" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox x:Name="FailsCombo" Width="88" HorizontalAlignment="Right" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnParamChanged" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Окно учёта сбоев (time, сек)" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox x:Name="WindowCombo" Width="88" HorizontalAlignment="Right" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnParamChanged" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,14">
+                                <TextBlock Text="Порог ретрансмитов (retrans)" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox x:Name="RetransCombo" Width="88" HorizontalAlignment="Right" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnParamChanged" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="Умная CDN-группировка (nebula_hostkey)" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Рецепт запоминается сразу на всё семейство (googlevideo, discord, ytimg, steam, twitch)" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="CdnGroupToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" Click="OnToggleChanged" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="Быстрый RST при дропе (reset)" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Не ждёт таймаута браузера — сразу пробует следующий рецепт" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="ResetToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" Click="OnToggleChanged" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="Оркестратор для UDP / QUIC" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Авторотация 3 QUIC-рецептов (включая QUIC v2)" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="UdpOrchToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" Click="OnToggleChanged" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="Выделенный Discord Voice и Media" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Отдельные стабильные секции для звонков и медиа Discord" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="DiscordToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" Click="OnToggleChanged" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="Телеметрия переключений (--debug=1)" FontSize="12.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Показывает живые ротации circular в ленте ниже" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="VerboseToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" Click="OnToggleChanged" />
+                            </Grid>
+
+                            <Button Content="Сохранить и применить" Style="{StaticResource PrimaryButton}" Click="OnApplyChangesClick" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Live Domain Learning & Telemetry -->
+                    <Border Style="{StaticResource CardStyle}" Padding="16">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Обученные домены" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Content="Сброс памяти" Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="0,0,6,0" Click="OnResetMemoryClick" ToolTip="Очистить таблицу обученных доменов" />
+                                    <Button Content="Команда" Style="{StaticResource SecondaryButton}" Padding="8,3" Click="OnCopyCompiledClick" ToolTip="Скопировать итоговую команду winws2.exe" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBox x:Name="EventsBox"
+                                     Style="{StaticResource NebulaEditorBox}"
+                                     Height="165"
+                                     IsReadOnly="True"
+                                     TextWrapping="Wrap"
+                                     Text="Запустите умный оркестратор Nebula, чтобы видеть обученные домены и переключения рецептов в реальном времени." />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,241 @@
+<UserControl x:Class="Nebula.App.Views.StrategiesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header + Actions -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                <TextBlock Text="Пресеты и гибкий тюнинг" Style="{StaticResource PageTitleStyle}" />
+                <TextBlock Text="32 встроенных пресета Nebula, живой автоподбор и тонкая подмена Fake SNI/QUIC" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="AutoBenchBtn" Content="Автоподбор (Топ-8)" Style="{StaticResource PrimaryButton}" Click="OnBenchmarkClick" Margin="0,0,8,0" />
+                <Button x:Name="NewCustomBtn" Content="+ Свой пресет" Style="{StaticResource SecondaryButton}" Click="OnNewCustomClick" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Flexible Tuning Strip (applies live to presets & orchestrator) -->
+        <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="14,12" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="165" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="165" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Подделка TLS SNI (Fake Blob)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="TlsBlobCombo" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnTuningChanged" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Подделка QUIC (UDP 443)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="QuicBlobCombo" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnTuningChanged" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="Повторы (repeats)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="RepeatsCombo" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnTuningChanged" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="6">
+                    <TextBlock Text="Режим QUIC" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="QuicModeCombo" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnTuningChanged" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Benchmark Progress Banner (collapsible) -->
+        <Border x:Name="BenchPanel" Grid.Row="2" Style="{StaticResource CardStyle}" Visibility="Collapsed" Margin="0,0,0,12" Padding="14">
+            <StackPanel>
+                <Grid Margin="0,0,0,8">
+                    <TextBlock x:Name="BenchStatusText" Text="Автоподбор…" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                    <Button x:Name="CancelBenchBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Padding="10,4" HorizontalAlignment="Right" Click="OnCancelBenchmarkClick" />
+                </Grid>
+                <ProgressBar x:Name="BenchProgress" Height="5" Minimum="0" Maximum="100" Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource ElevatedBrush}" BorderThickness="0" Margin="0,0,0,8" />
+                <StackPanel x:Name="BenchResultsList" />
+            </StackPanel>
+        </Border>
+
+        <!-- Split: Strategy List (Left) + Inspector / Custom Editor (Right) -->
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="380" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Column: Category Chips + Search + List -->
+            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <WrapPanel x:Name="CategoryChipsPanel" Grid.Row="0" Margin="0,0,0,8" />
+
+                    <TextBox x:Name="SearchBox"
+                             Grid.Row="1"
+                             Style="{StaticResource NebulaTextBox}"
+                             Margin="0,0,0,10"
+                             TextChanged="OnSearchChanged"
+                             ToolTip="Поиск пресета по названию или описанию" />
+
+                    <ListBox x:Name="StrategyListBox"
+                             Grid.Row="2"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectionChanged="OnStrategySelected">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,0,0,6" />
+                                <Setter Property="Cursor" Value="Hand" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Bd"
+                                                    Background="{DynamicResource ElevatedBrush}"
+                                                    BorderBrush="{DynamicResource BorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="9"
+                                                    Padding="12,9">
+                                                <ContentPresenter />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <Grid>
+                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,76,0" />
+                                        <Border HorizontalAlignment="Right" Background="{DynamicResource SurfaceBrush}" CornerRadius="5" Padding="6,2">
+                                            <TextBlock Text="{Binding Category}" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <!-- Right Column: Inspector & Custom Editor -->
+            <Border Grid.Column="2" Style="{StaticResource CardStyle}" Padding="16">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                        <Grid>
+                            <TextBlock x:Name="InspectorName" Text="Выберите пресет" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,180,0" />
+                            <Button x:Name="ApplyAndRunBtn" Content="Применить и запустить" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" Click="OnApplyAndRunClick" />
+                        </Grid>
+                        <TextBlock x:Name="InspectorDesc" FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="CustomEditorFields" Grid.Row="1" Visibility="Collapsed" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Название пресета" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox x:Name="CustomNameBox" Style="{StaticResource NebulaTextBox}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Краткое описание" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox x:Name="CustomDescBox" Style="{StaticResource NebulaTextBox}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <Grid Grid.Row="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,5">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ArgsLabel" Grid.Column="0" Text="Итоговая команда winws2.exe" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                            <TextBlock x:Name="TsHintText" Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" />
+                        </Grid>
+                        <TextBox x:Name="ArgsEditor"
+                                 Grid.Row="1"
+                                 Style="{StaticResource NebulaEditorBox}"
+                                 TextWrapping="Wrap"
+                                 IsReadOnly="True" />
+                    </Grid>
+
+                    <!-- Extra Power-User CLI Flags + Debug Toggle -->
+                    <Grid Grid.Row="3" Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ExtraArgsBox" Grid.Column="0" Style="{StaticResource NebulaTextBox}" ToolTip="Дополнительные флаги winws2.exe (например, --ctrack-timeouts=60:300:60)" />
+                        <Button Grid.Column="2" Content="Применить флаги" Style="{StaticResource SecondaryButton}" Click="OnSaveExtraArgsClick" />
+                        <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Debug" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <CheckBox x:Name="DebugLogToggle" Style="{StaticResource NebulaToggle}" Click="OnDebugToggled" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Footer Actions -->
+                    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                        <Button Content="Копировать команду" Style="{StaticResource SecondaryButton}" Click="OnCopyCommandClick" Margin="0,0,8,0" />
+                        <Button x:Name="CloneToCustomBtn" Content="Клонировать в свой" Style="{StaticResource SecondaryButton}" Click="OnCloneToCustomClick" Margin="0,0,8,0" />
+                        <Button x:Name="SaveCustomBtn" Content="Сохранить пресет" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" Click="OnSaveCustomClick" Margin="0,0,8,0" />
+                        <Button x:Name="DeleteCustomBtn" Content="Удалить" Style="{StaticResource DangerButton}" Visibility="Collapsed" Click="OnDeleteCustomClick" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

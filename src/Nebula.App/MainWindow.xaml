@@ -1,0 +1,213 @@
+<Window x:Class="Nebula.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Nebula"
+        Width="1160"
+        Height="780"
+        MinWidth="960"
+        MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource InkPrimaryBrush}"
+        FontFamily="{StaticResource UiFont}">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="46"
+                      ResizeBorderThickness="6"
+                      CornerRadius="12"
+                      GlassFrameThickness="0" />
+    </WindowChrome.WindowChrome>
+
+    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource CanvasBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="46" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Custom Title Bar -->
+            <Border Grid.Row="0" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="16,0,10,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Brand Emblem + Wordmark -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Grid Width="24" Height="24" Margin="0,0,10,0">
+                            <Ellipse Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.8" />
+                            <Ellipse Width="10" Height="10" Fill="{DynamicResource AccentBrush}" />
+                            <Ellipse Width="4" Height="4" Fill="{DynamicResource ActiveBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0" />
+                        </Grid>
+                        <TextBlock Text="Nebula" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        <Border Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="Zapret 2 · Smart" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Status Pill + Window Buttons -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Border x:Name="TitleStatusPill"
+                                Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="10,4"
+                                Margin="0,0,12,0"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="TitleStatusDot" Width="7" Height="7" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TitleStatusText" Text="Остановлен" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
+                        <Button Style="{StaticResource ChromeButton}" Click="OnMinimizeClick" ToolTip="Свернуть">
+                            <Path Data="M 0 0 L 10 0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" VerticalAlignment="Center" />
+                        </Button>
+                        <Button Style="{StaticResource ChromeButton}" Click="OnMaximizeClick" ToolTip="Развернуть">
+                            <Rectangle Width="9" Height="9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" RadiusX="1.5" RadiusY="1.5" />
+                        </Button>
+                        <Button Style="{StaticResource ChromeButton}" Click="OnCloseClick" ToolTip="Закрыть">
+                            <Path Data="M 0 0 L 9 9 M 9 0 L 0 9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Non-Admin Banner -->
+            <Border x:Name="AdminBanner"
+                    Grid.Row="1"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource WarnSubtleBrush}"
+                    BorderBrush="#4A3A18"
+                    BorderThickness="0,0,0,1"
+                    Padding="18,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Nebula открыта без прав администратора. Для запуска обхода DPI, смены DNS и правки hosts требуются права администратора."
+                               Foreground="{DynamicResource WarnBrush}"
+                               FontSize="12.5"
+                               VerticalAlignment="Center"
+                               TextWrapping="Wrap" />
+                    <Button Grid.Column="1"
+                            Content="Перезапустить от администратора"
+                            Style="{StaticResource SecondaryButton}"
+                            Padding="12,5"
+                            Margin="14,0,0,0"
+                            Click="OnElevateClick" />
+                </Grid>
+            </Border>
+
+            <!-- Body: Grouped Left Navigation Rail + Page Host -->
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="222" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Navigation Rail -->
+                <Border Grid.Column="0" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0" Padding="12,14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock Text="Обход блокировок" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkMutedBrush}" Margin="12,0,0,6" />
+                                <RadioButton x:Name="NavDashboard"
+                                             Content="Главная"
+                                             Style="{StaticResource NavItemStyle}"
+                                             IsChecked="True"
+                                             Tag="M 3 10 L 8 3 L 13 10 M 5 8 L 5 14 L 11 14 L 11 8"
+                                             Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavOrchestrator"
+                                             Content="Умный оркестратор"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 8 2 A 6 6 0 1 1 3 11 M 3 11 L 2 7 M 3 11 L 7 11"
+                                             Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavStrategies"
+                                             Content="Пресеты и тюнинг"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 2 4 L 14 4 M 2 8 L 10 8 M 2 12 L 13 12"
+                                             Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavLists"
+                                             Content="Домены и списки"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 3 3 L 13 3 L 13 13 L 3 13 Z M 6 7 L 10 7 M 6 10 L 10 10"
+                                             Checked="OnNavChecked" />
+
+                                <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="8,12,8,12" />
+
+                                <TextBlock Text="Сеть и инструменты" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkMutedBrush}" Margin="12,0,0,6" />
+                                <RadioButton x:Name="NavDns"
+                                             Content="DNS и пины hosts"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 2 8 A 6 6 0 1 1 14 8 A 6 6 0 1 1 2 8 M 8 2 L 8 14 M 2 8 L 14 8"
+                                             Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavNetwork"
+                                             Content="Диагностика"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 2 8 L 5 8 L 7 3 L 10 13 L 12 8 L 14 8"
+                                             Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavLogs"
+                                             Content="Журнал"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 2 4 L 6 8 L 2 12 M 8 12 L 14 12"
+                                             Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavSystem"
+                                             Content="Настройки"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 8 5 A 3 3 0 1 1 7.99 5 M 8 1 L 8 3 M 8 13 L 8 15 M 1 8 L 3 8 M 13 8 L 15 8"
+                                             Checked="OnNavChecked" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- Rail Footer Card -->
+                        <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="RailModeLabel" Text="Режим работы" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" />
+                                <TextBlock x:Name="RailStrategyName" Text="Умный оркестратор" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,6" />
+                                <Grid>
+                                    <TextBlock x:Name="RailUptimeText" Text="00:00:00" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                    <TextBlock Text="v2.0" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Right" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Main Page Host + Toast Notification Overlay -->
+                <Grid Grid.Column="1" Background="{DynamicResource CanvasBrush}">
+                    <ContentControl x:Name="PageHost" Margin="24,18,24,18" />
+
+                    <Border x:Name="ToastBanner"
+                            Visibility="Collapsed"
+                            VerticalAlignment="Bottom"
+                            HorizontalAlignment="Right"
+                            Margin="24"
+                            MaxWidth="480"
+                            Background="{DynamicResource ElevatedBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,10">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="ToastDot" Width="8" Height="8" Fill="{DynamicResource AccentBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ToastText" FontSize="13" Foreground="{DynamicResource InkPrimaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
