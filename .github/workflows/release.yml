@@ -1,0 +1,85 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.1.0)'
+        required: true
+        default: 'v2.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Run unit tests
+        run: dotnet run --project tests/Nebula.Tests/Nebula.Tests.csproj -c Release
+
+      - name: Publish self-contained single-file Nebula
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v')
+          $stage = "dist/release/Nebula"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          dotnet publish src/Nebula.App/Nebula.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -p:Version=$ver `
+            -o $stage
+
+          Remove-Item "$stage/*.pdb" -Force -ErrorAction SilentlyContinue
+          Copy-Item README.md, LICENSE, THIRD-PARTY.md, uninstall.cmd $stage -Force
+
+          $zipName = "Nebula-$ver-win-x64.zip"
+          $zipPath = "dist/$zipName"
+          Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+
+          $zipSha = (Get-FileHash $zipPath -Algorithm SHA256).Hash
+          $exeSha = (Get-FileHash "$stage/Nebula.exe" -Algorithm SHA256).Hash
+
+          @"
+          # Nebula $ver
+
+          Портативная сборка для Windows 10 / 11 (x64, self-contained — .NET устанавливать не нужно). Собрано прозрачно в GitHub Actions CI из исходного кода этого тега.
+
+          Распакуйте архив в локальную папку (например, ``C:\Nebula``) и запустите ``Nebula.exe``.
+
+          ## Возможности
+          - **Умный оркестратор Nebula (``nebula-core.lua``)** — самообучающаяся ротация стратегий по доменам с умной группировкой 29 CDN-семейств (YouTube, Discord, Twitch, Steam, Cloudflare и др.), быстрым RST при дропе и таблицей обученных доменов.
+          - **32 встроенных пресета + гибкий тюнинг** — автоподбор по живым пробам, подмена Fake TLS SNI (13 блобов) и QUIC (12 блобов), множитель повторов, QUIC v2 Upgrade, YouTube 4K WS (``wssize``) и игровой фильтр ``1024-65535``.
+          - **Быстрые сценарии в 1 клик** — *Универсальный*, *Киберспорт / Игры*, *Кинотеатр 4K*, *Стелс (Белые SNI)*.
+          - **Nebula Sentinel** — автовосстановление обхода после выхода из сна, смены сети и сбоев.
+          - **Центр DNS и ``hosts``** — живой тест скорости DNS (UDP:53 + DoH), IPv4/IPv6, нативный Windows 11 DoH и безопасный редактор ``hosts``.
+
+          ## Контрольные суммы (SHA-256)
+          ``````
+          $zipName  $zipSha
+          Nebula.exe  $exeSha
+          ``````
+          "@ | Set-Content -Path dist/release-notes.md -Encoding UTF8
+
+          "TAG=$tag" >> $env:GITHUB_ENV
+          "ZIP_PATH=$zipPath" >> $env:GITHUB_ENV
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$env:TAG" "$env:ZIP_PATH" --title "Nebula $env:TAG" --notes-file dist/release-notes.md
