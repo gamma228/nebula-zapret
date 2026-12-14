@@ -10,6 +10,7 @@ using Nebula.App.Views;
 using Nebula.Core.Engine;
 using Nebula.Core.Models;
 using Nebula.Core.SystemTools;
+using Nebula.Core.Telegram;
 using WinForms = System.Windows.Forms;
 
 namespace Nebula.App;
@@ -26,6 +27,7 @@ public partial class MainWindow : Window
     private readonly OrchestratorView _orchestratorView;
     private readonly StrategiesView _strategiesView;
     private readonly ListsView _listsView;
+    private readonly TelegramProxyView _telegramView;
     private readonly DnsView _dnsView;
     private readonly NetworkView _networkView;
     private readonly LogsView _logsView;
@@ -49,10 +51,11 @@ public partial class MainWindow : Window
         _autoStartBypass = autoStartBypass || settings.AutoStartBypassOnLaunch;
         _screenshotPath = screenshotPath;
 
-        _dashboardView = new DashboardView(_controller, NavigateToOrchestrator, NavigateToStrategies, NavigateToDns);
+        _dashboardView = new DashboardView(_controller, NavigateToOrchestrator, NavigateToStrategies, NavigateToDns, NavigateToTelegram);
         _orchestratorView = new OrchestratorView(_controller);
         _strategiesView = new StrategiesView(_controller);
         _listsView = new ListsView(_controller);
+        _telegramView = new TelegramProxyView(_controller);
         _dnsView = new DnsView(_controller);
         _networkView = new NetworkView(_controller);
         _logsView = new LogsView(_controller);
@@ -61,6 +64,7 @@ public partial class MainWindow : Window
         PageHost.Content = _dashboardView;
 
         _controller.Engine.StatusChanged += OnEngineStatusChanged;
+        _controller.TgProxy.StatusChanged += OnTgProxyStatusChanged;
         _controller.SettingsChanged += UpdateRailSummary;
         _controller.ToastRequested += OnToastRequested;
 
@@ -83,6 +87,7 @@ public partial class MainWindow : Window
 
         UpdateRailSummary();
         ApplyEngineStatus(_controller.Engine.CurrentStatus);
+        ApplyTgProxyStatus(_controller.TgProxy.CurrentStatus);
 
         if (!string.IsNullOrWhiteSpace(initialPage))
             SelectPageByName(initialPage);
@@ -103,6 +108,8 @@ public partial class MainWindow : Window
             case "strategies":
             case "presets": NavStrategies.IsChecked = true; break;
             case "lists": NavLists.IsChecked = true; break;
+            case "telegram":
+            case "tg": NavTelegram.IsChecked = true; break;
             case "dns": NavDns.IsChecked = true; break;
             case "diagnostics":
             case "network": NavNetwork.IsChecked = true; break;
@@ -124,7 +131,7 @@ public partial class MainWindow : Window
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         _controller.Engine.Log(LogLevel.Info, "Nebula",
-            $"Nebula v2.0 готова. Пресетов: {_controller.Strategies.Count} · Умный оркестратор Nebula (nebula-core.lua) · Nebula Sentinel активен.");
+            $"Nebula v2.3 готова. Пресетов: {_controller.Strategies.Count} · Умный оркестратор Nebula · Telegram WS Proxy · Nebula Sentinel.");
 
         if (!string.IsNullOrEmpty(_screenshotPath))
         {
@@ -137,6 +144,9 @@ public partial class MainWindow : Window
 
         if (_autoStartBypass && SystemToolsService.IsAdministrator())
             await _controller.StartActiveModeAsync();
+
+        if (_controller.Settings.TelegramProxy.AutoStartWithApp)
+            await _controller.StartTgProxyAsync();
     }
 
     private void CaptureWindowScreenshot(string outputPath)
@@ -179,12 +189,19 @@ public partial class MainWindow : Window
 
         var menu = new WinForms.ContextMenuStrip();
         var running = _controller.Engine.CurrentStatus.State == EngineState.Running;
+        var tgRunning = _controller.TgProxy.CurrentStatus.State == TgProxyState.Running;
 
         menu.Items.Add("Открыть Nebula", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
-        menu.Items.Add(running ? "Остановить обход" : "Запустить обход", null, async (_, _) =>
+        menu.Items.Add(running ? "Остановить обход DPI" : "Запустить обход DPI", null, async (_, _) =>
         {
             await Dispatcher.InvokeAsync(async () => await _controller.ToggleBypassAsync());
         });
+        menu.Items.Add(tgRunning ? "Выключить Telegram WS Proxy" : "Включить Telegram WS Proxy", null, async (_, _) =>
+        {
+            await Dispatcher.InvokeAsync(async () => await _controller.ToggleTgProxyAsync());
+        });
+        menu.Items.Add("Открыть прокси в Telegram", null, (_, _) => Dispatcher.Invoke(() => _controller.OpenTgProxyInTelegram()));
+        menu.Items.Add(new WinForms.ToolStripSeparator());
 
         var orchItem = new WinForms.ToolStripMenuItem("Умный оркестратор Nebula")
         {
@@ -232,6 +249,7 @@ public partial class MainWindow : Window
     {
         _exiting = true;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        await _controller.TgProxy.StopAsync();
         await _controller.Engine.StopAsync();
         if (_trayIcon is not null)
         {
@@ -279,6 +297,7 @@ public partial class MainWindow : Window
         else if (sender == NavOrchestrator) PageHost.Content = _orchestratorView;
         else if (sender == NavStrategies) PageHost.Content = _strategiesView;
         else if (sender == NavLists) PageHost.Content = _listsView;
+        else if (sender == NavTelegram) PageHost.Content = _telegramView;
         else if (sender == NavDns) PageHost.Content = _dnsView;
         else if (sender == NavNetwork) PageHost.Content = _networkView;
         else if (sender == NavLogs) PageHost.Content = _logsView;
@@ -288,6 +307,33 @@ public partial class MainWindow : Window
     private void NavigateToOrchestrator() => NavOrchestrator.IsChecked = true;
     private void NavigateToStrategies() => NavStrategies.IsChecked = true;
     private void NavigateToDns() => NavDns.IsChecked = true;
+    private void NavigateToTelegram() => NavTelegram.IsChecked = true;
+    private void OnTgStatusPillClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => NavigateToTelegram();
+
+    private void OnTgProxyStatusChanged(TgProxyStatusSnapshot status) =>
+        Dispatcher.Invoke(() => ApplyTgProxyStatus(status));
+
+    private void ApplyTgProxyStatus(TgProxyStatusSnapshot status)
+    {
+        var (text, brushKey) = status.State switch
+        {
+            TgProxyState.Running => ($"TG Proxy: :{status.ListenPort}", "ActiveBrush"),
+            TgProxyState.Starting => ("TG Proxy: Запуск…", "WarnBrush"),
+            TgProxyState.Stopping => ("TG Proxy: Стоп…", "WarnBrush"),
+            TgProxyState.Faulted => ("TG Proxy: Ошибка", "DangerBrush"),
+            _ => ("TG Proxy: Выкл", "InkMutedBrush")
+        };
+
+        TgTitleStatusText.Text = text;
+        var brush = (System.Windows.Media.Brush)FindResource(brushKey);
+        TgTitleStatusDot.Fill = brush;
+        TgTitleStatusText.Foreground = status.State == TgProxyState.Running
+            ? brush
+            : (System.Windows.Media.Brush)FindResource("InkSecondaryBrush");
+
+        if (_trayIcon is not null)
+            RebuildTrayMenu();
+    }
 
     private void OnEngineStatusChanged(EngineStatusSnapshot status) =>
         Dispatcher.Invoke(() => ApplyEngineStatus(status));
@@ -296,11 +342,11 @@ public partial class MainWindow : Window
     {
         var (text, brushKey) = status.State switch
         {
-            EngineState.Running => ("Активен", "ActiveBrush"),
-            EngineState.Starting => ("Запуск…", "WarnBrush"),
-            EngineState.Stopping => ("Остановка…", "WarnBrush"),
-            EngineState.Faulted => ("Ошибка", "DangerBrush"),
-            _ => ("Остановлен", "InkMutedBrush")
+            EngineState.Running => ("DPI: Активен", "ActiveBrush"),
+            EngineState.Starting => ("DPI: Запуск…", "WarnBrush"),
+            EngineState.Stopping => ("DPI: Остановка…", "WarnBrush"),
+            EngineState.Faulted => ("DPI: Ошибка", "DangerBrush"),
+            _ => ("DPI: Остановлен", "InkMutedBrush")
         };
 
         TitleStatusText.Text = text;

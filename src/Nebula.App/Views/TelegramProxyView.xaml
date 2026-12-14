@@ -1,0 +1,332 @@
+<UserControl x:Class="Nebula.App.Views.TelegramProxyView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,12">
+            <!-- Header -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                    <TextBlock Text="Telegram WS Proxy" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock Text="Локальный MTProto → WebSocket прокси для ускорения и обхода блокировок Telegram (работает независимо от Zapret 2)" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Копировать ссылку" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnCopyLinkClick" />
+                    <Button Content="Открыть в Telegram" Style="{StaticResource PrimaryButton}" Click="OnOpenInTelegramClick" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Hero Status + Power Core + Telemetry -->
+            <Border Style="{StaticResource CardStyle}" Padding="20" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="192" />
+                        <ColumnDefinition Width="20" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Circular Telegram Proxy Power Core -->
+                    <Grid Grid.Column="0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Ellipse x:Name="TgCoreAura" Width="184" Height="184" Opacity="0.26">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop x:Name="TgAuraInnerStop" Color="#38BDF8" Offset="0.0" />
+                                    <GradientStop Color="#0038BDF8" Offset="1.0" />
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+
+                        <Ellipse x:Name="TgOuterRing"
+                                 Width="154" Height="154"
+                                 Stroke="{DynamicResource BorderBrush}"
+                                 StrokeThickness="1.5"
+                                 StrokeDashArray="5 4" />
+
+                        <Button x:Name="TgPowerCoreBtn"
+                                Width="132" Height="132"
+                                Cursor="Hand"
+                                Click="OnToggleProxyClick"
+                                BorderThickness="0"
+                                Background="Transparent">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Grid>
+                                        <Ellipse x:Name="OrbSurface"
+                                                 Fill="{DynamicResource ElevatedBrush}"
+                                                 Stroke="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                                 StrokeThickness="2.2" />
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="OrbSurface" Property="Fill" Value="{DynamicResource HoverBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="OrbSurface" Property="Opacity" Value="0.88" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Path x:Name="TgGlyph"
+                                      Data="M 2 9 L 17 2 L 14 16 L 9 12 L 6 15 L 6.5 11 L 14 5 L 5.5 10 Z"
+                                      Stroke="{DynamicResource InkPrimaryBrush}"
+                                      StrokeThickness="1.6"
+                                      StrokeLineJoin="Round"
+                                      Width="28" Height="28"
+                                      Stretch="Uniform"
+                                      HorizontalAlignment="Center" />
+                                <TextBlock x:Name="TgCoreStateText"
+                                           Text="Включить"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource InkPrimaryBrush}"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,8,0,0" />
+                                <TextBlock x:Name="TgCoreSubText"
+                                           Text="Остановлен"
+                                           FontFamily="{StaticResource MonoFont}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource InkSecondaryBrush}"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Live Telemetry + Connection Link -->
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock x:Name="StatusHeadlineText" Text="Telegram WS Proxy остановлен" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                <TextBlock x:Name="RouteSummaryText" Text="Поднимает локальный MTProto-прокси и туннелирует трафик через WebSocket + Domain Fronting + CF Fallback" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Border x:Name="AddressBadge" Grid.Column="1" Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,5" VerticalAlignment="Center" Margin="12,0,0,0">
+                                <TextBlock x:Name="AddressBadgeText" Text="127.0.0.1:1443" FontFamily="{StaticResource MonoFont}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                            </Border>
+                        </Grid>
+
+                        <!-- 4 Metrics -->
+                        <UniformGrid Columns="4" Margin="0,0,0,12">
+                            <Border Style="{StaticResource SubCardStyle}" Padding="11,9" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Соединения" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                    <TextBlock x:Name="MetricConnsText" Text="0 / 0" FontFamily="{StaticResource MonoFont}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,3,0,0" />
+                                    <TextBlock Text="актив / всего" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SubCardStyle}" Padding="11,9" Margin="3,0,3,0">
+                                <StackPanel>
+                                    <TextBlock Text="WS / Fronting" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                    <TextBlock x:Name="MetricWsText" Text="0 / 0" FontFamily="{StaticResource MonoFont}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource ActiveBrush}" Margin="0,3,0,0" />
+                                    <TextBlock x:Name="MetricPoolText" Text="pool hits: 0" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SubCardStyle}" Padding="11,9" Margin="3,0,3,0">
+                                <StackPanel>
+                                    <TextBlock Text="CF / TCP" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                    <TextBlock x:Name="MetricFallbackText" Text="0 / 0" FontFamily="{StaticResource MonoFont}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0" />
+                                    <TextBlock Text="резервные пути" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SubCardStyle}" Padding="11,9" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Трафик ↑ / ↓" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                    <TextBlock x:Name="MetricTrafficText" Text="0 Б / 0 Б" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="MetricBadText" Text="ошибки auth: 0" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <!-- tg://proxy link bar -->
+                        <TextBlock Text="Ссылка быстрого подключения Telegram (MTProto dd-secret)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="ProxyLinkBox"
+                                     Style="{StaticResource NebulaTextBox}"
+                                     FontFamily="{StaticResource MonoFont}"
+                                     FontSize="12"
+                                     IsReadOnly="True" />
+                            <Button Grid.Column="1" Content="Копировать" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="OnCopyLinkClick" />
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Nebula Exclusive: Live DC1-DC5 WebSocket Radar -->
+            <Border Style="{StaticResource CardStyle}" Padding="18" Margin="0,0,0,14">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                            <TextBlock Text="Радар дата-центров Telegram (DC1–DC5)" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock x:Name="RadarSummaryText" Text="Проверяет реальный WebSocket-отклик (Direct WS, Domain Fronting и CF Proxy) до каждого дата-центра Telegram" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button x:Name="ProbeDcsBtn" Grid.Column="1" Content="Проверить DC1–DC5" Style="{StaticResource PrimaryButton}" VerticalAlignment="Center" Click="OnProbeDcsClick" />
+                    </Grid>
+
+                    <UniformGrid x:Name="DcRadarGrid" Columns="5" />
+                </StackPanel>
+            </Border>
+
+            <!-- Routing & Settings -->
+            <Border Style="{StaticResource CardStyle}" Padding="18">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Настройки прокси и маршрутизация медиа" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="Если на аккаунте без Premium плохо грузятся фото/видео — выберите пресет «Только DC4» или «Без редиректов»" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Сохранить и применить" Style="{StaticResource PrimaryButton}" VerticalAlignment="Center" Click="OnSaveSettingsClick" />
+                    </Grid>
+
+                    <!-- Quick Media Fix Presets -->
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Button Content="Стандарт (DC2 + DC4)" Style="{StaticResource SecondaryButton}" Padding="11,6" Margin="0,0,8,0" Click="OnPresetDefaultDcClick" />
+                        <Button Content="Фикс фото/видео (только DC4)" Style="{StaticResource SecondaryButton}" Padding="11,6" Margin="0,0,8,0" Click="OnPresetMediaFixClick" />
+                        <Button Content="Очистить DC-редиректы (CF/прямой)" Style="{StaticResource SecondaryButton}" Padding="11,6" Click="OnPresetClearDcClick" />
+                    </StackPanel>
+
+                    <!-- Grid of inputs -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="120" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="120" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Порт" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <TextBox x:Name="PortBox" Style="{StaticResource NebulaTextBox}" FontFamily="{StaticResource MonoFont}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Пул WS (0–16)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <TextBox x:Name="PoolSizeBox" Style="{StaticResource NebulaTextBox}" FontFamily="{StaticResource MonoFont}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="SNI для Domain Fronting" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <TextBox x:Name="FrontingSniBox" Style="{StaticResource NebulaTextBox}" FontFamily="{StaticResource MonoFont}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="6">
+                            <TextBlock Text="DC → IP редиректы (DC:IP)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <TextBox x:Name="DcRedirectsBox" Style="{StaticResource NebulaTextBox}" FontFamily="{StaticResource MonoFont}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Secret row -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="MTProto Secret (32 hex-символа)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <TextBox x:Name="SecretBox" Style="{StaticResource NebulaTextBox}" FontFamily="{StaticResource MonoFont}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Новый Secret" Style="{StaticResource SecondaryButton}" VerticalAlignment="Bottom" Margin="8,0,0,0" Click="OnRegenerateSecretClick" />
+                    </Grid>
+
+                    <!-- 2x2 Toggles -->
+                    <UniformGrid Columns="2" Rows="2" Margin="0,0,0,12">
+                        <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="0,0,6,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="Автозапуск вместе с Nebula" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Поднимать Telegram WS Proxy сразу при старте приложения" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="AutoStartToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="6,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="Доступ для телефона по Wi-Fi (LAN)" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Слушать 0.0.0.0 вместо 127.0.0.1 — можно подключить телефон в той же сети" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="AllowLanToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="0,6,6,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="Резервный обход CF Proxy" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Если прямой Telegram WS заблокирован — переключиться на пул CF-доменов" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="CfFallbackToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="6,6,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="HTTP:80 для CF Proxy / Worker" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Отключить TLS на резервном CF-маршруте, если провайдер режет Cloudflare TLS" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="DisableCfTlsToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </UniformGrid>
+
+                    <!-- Optional Custom CF Proxy / Worker Domains -->
+                    <UniformGrid Columns="2">
+                        <StackPanel Margin="0,0,6,0">
+                            <TextBlock Text="Свои домены CF Proxy (опционально, через запятую)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <TextBox x:Name="CfCustomDomainsBox" Style="{StaticResource NebulaTextBox}" FontFamily="{StaticResource MonoFont}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="6,0,0,0">
+                            <TextBlock Text="Свои Cloudflare Worker домены (опционально)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,5" />
+                            <TextBox x:Name="CfWorkerDomainsBox" Style="{StaticResource NebulaTextBox}" FontFamily="{StaticResource MonoFont}" />
+                        </StackPanel>
+                    </UniformGrid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

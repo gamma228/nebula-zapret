@@ -135,6 +135,77 @@ public sealed record CustomStrategyDefinition
     public required string RawArguments { get; init; }
 }
 
+/// <summary>Настройки встроенного Telegram MTProto WebSocket Proxy.</summary>
+public sealed class TelegramProxySettings
+{
+    public const string DefaultDcRedirects = "2:149.154.167.220, 4:149.154.167.220";
+    public const string MediaFixDc4Only = "4:149.154.167.220";
+
+    /// <summary>Порт локального MTProto-прокси (по умолчанию 1443).</summary>
+    public int Port { get; set; } = 1443;
+
+    /// <summary>Разрешить подключения из локальной сети (0.0.0.0 — удобно для Telegram на телефоне по Wi-Fi).</summary>
+    public bool AllowLanAccess { get; set; } = false;
+
+    /// <summary>16-байтный hex-секрет MTProto-прокси (генерируется автоматически один раз).</summary>
+    public string Secret { get; set; } = string.Empty;
+
+    /// <summary>Автоматически запускать Telegram WS Proxy при открытии Nebula.</summary>
+    public bool AutoStartWithApp { get; set; } = false;
+
+    /// <summary>Размер пула прогретых WebSocket-соединений на каждый DC (0 — отключить пул).</summary>
+    public int PoolSize { get; set; } = 4;
+
+    /// <summary>Таблица перенаправления DC -> IP для прямого Telegram WS (например, 2:149.154.167.220, 4:149.154.167.220).</summary>
+    public string DcRedirects { get; set; } = DefaultDcRedirects;
+
+    /// <summary>SNI-домен для Domain Fronting при прямом WS-подключении.</summary>
+    public string FrontingSni { get; set; } = "sprinthost.ru";
+
+    /// <summary>Включить резервный обход через CF Proxy, если прямой Telegram WS недоступен.</summary>
+    public bool EnableCfProxyFallback { get; set; } = true;
+
+    /// <summary>Использовать HTTP (порт 80) вместо TLS 443 для CF Proxy / Worker.</summary>
+    public bool DisableCfTls { get; set; } = false;
+
+    /// <summary>Свои домены CF Proxy (через запятую или с новой строки; если пусто — используется авто-пул).</summary>
+    public string CfProxyCustomDomains { get; set; } = string.Empty;
+
+    /// <summary>Свои домены Cloudflare Worker (через запятую или с новой строки).</summary>
+    public string CfWorkerDomains { get; set; } = string.Empty;
+
+    /// <summary>Принудительно использовать тестовые дата-центры Telegram.</summary>
+    public bool ForceTestDc { get; set; } = false;
+
+    public void EnsureValidDefaults()
+    {
+        if (Port < 1 || Port > 65535)
+            Port = 1443;
+        if (PoolSize < 0 || PoolSize > 16)
+            PoolSize = 4;
+        if (string.IsNullOrWhiteSpace(FrontingSni))
+            FrontingSni = "sprinthost.ru";
+        if (string.IsNullOrWhiteSpace(Secret) || !Nebula.Core.Telegram.MtProtoProtocol.TryParseSecret(Secret, out _))
+            Secret = Nebula.Core.Telegram.MtProtoProtocol.GenerateRandomSecretHex();
+    }
+
+    public TelegramProxySettings Clone() => new()
+    {
+        Port = Port,
+        AllowLanAccess = AllowLanAccess,
+        Secret = Secret,
+        AutoStartWithApp = AutoStartWithApp,
+        PoolSize = PoolSize,
+        DcRedirects = DcRedirects,
+        FrontingSni = FrontingSni,
+        EnableCfProxyFallback = EnableCfProxyFallback,
+        DisableCfTls = DisableCfTls,
+        CfProxyCustomDomains = CfProxyCustomDomains,
+        CfWorkerDomains = CfWorkerDomains,
+        ForceTestDc = ForceTestDc
+    };
+}
+
 /// <summary>Сохраняемые настройки приложения Nebula.</summary>
 public sealed class NebulaSettings
 {
@@ -155,6 +226,7 @@ public sealed class NebulaSettings
     public NebulaTheme Theme { get; set; } = NebulaTheme.Obsidian;
     public OrchestratorSettings Orchestrator { get; set; } = new();
     public BypassTuningSettings Tuning { get; set; } = new();
+    public TelegramProxySettings TelegramProxy { get; set; } = new();
     public List<CustomStrategyDefinition> CustomStrategies { get; set; } = [];
 }
 
@@ -236,15 +308,25 @@ public sealed class SettingsStore
         try
         {
             if (!File.Exists(_settingsPath))
-                return new NebulaSettings();
+            {
+                var fresh = new NebulaSettings();
+                fresh.TelegramProxy.EnsureValidDefaults();
+                return fresh;
+            }
 
             var json = File.ReadAllText(_settingsPath);
             var loaded = JsonSerializer.Deserialize<NebulaSettings>(json, JsonOptions);
             if (loaded is null)
-                return new NebulaSettings();
+            {
+                var fresh = new NebulaSettings();
+                fresh.TelegramProxy.EnsureValidDefaults();
+                return fresh;
+            }
 
             loaded.Orchestrator ??= new OrchestratorSettings();
             loaded.Tuning ??= new BypassTuningSettings();
+            loaded.TelegramProxy ??= new TelegramProxySettings();
+            loaded.TelegramProxy.EnsureValidDefaults();
             loaded.CustomStrategies ??= [];
             loaded.EnabledServicePacks ??= ["youtube", "discord", "cloudflare"];
             return loaded;

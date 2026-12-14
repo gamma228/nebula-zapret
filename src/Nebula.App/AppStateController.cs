@@ -1,10 +1,12 @@
+using System.Diagnostics;
 using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
 using Nebula.Core.Models;
+using Nebula.Core.Telegram;
 
 namespace Nebula.App;
 
-/// <summary>Единый контроллер состояния Nebula 2.0, разделяемый между вкладками и треем.</summary>
+/// <summary>Единый контроллер состояния Nebula, разделяемый между вкладками и треем.</summary>
 public sealed class AppStateController : IDisposable
 {
     public NebulaPaths Paths { get; }
@@ -13,6 +15,7 @@ public sealed class AppStateController : IDisposable
     public StrategyCatalog Catalog { get; }
     public OrchestratorBuilder Orchestrator { get; }
     public ZapretEngineService Engine { get; }
+    public TgWsProxyService TgProxy { get; }
     public NebulaSentinelService Sentinel { get; }
     public DomainListsManager Lists { get; }
     public NetworkProbeService Probe { get; }
@@ -29,13 +32,16 @@ public sealed class AppStateController : IDisposable
         Paths = paths;
         Store = store;
         Settings = settings;
+        Settings.TelegramProxy.EnsureValidDefaults();
         Catalog = new StrategyCatalog(paths);
         Orchestrator = new OrchestratorBuilder(paths);
         Engine = new ZapretEngineService(paths, Catalog);
+        TgProxy = new TgWsProxyService((lvl, src, msg) => Engine.Log(lvl, src, msg));
         Sentinel = new NebulaSentinelService(
             Engine,
             () => Settings.EnableSentinelAutoHeal,
-            () => StartActiveModeAsync());
+            () => StartActiveModeAsync(),
+            () => TgProxy.RefreshAfterNetworkChangeAsync());
         Sentinel.RecoveryTriggered += msg => NotifyToast(msg);
         Lists = new DomainListsManager(paths);
         Probe = new NetworkProbeService();
@@ -188,9 +194,66 @@ public sealed class AppStateController : IDisposable
         }
     }
 
+    public async Task ToggleTgProxyAsync()
+    {
+        var state = TgProxy.CurrentStatus.State;
+        if (state is TgProxyState.Running or TgProxyState.Starting)
+        {
+            await TgProxy.StopAsync();
+            NotifyToast("Telegram WS Proxy остановлен.");
+            return;
+        }
+
+        await StartTgProxyAsync();
+    }
+
+    public async Task StartTgProxyAsync()
+    {
+        Settings.TelegramProxy.EnsureValidDefaults();
+        Store.Save(Settings);
+        var (ok, msg) = await TgProxy.StartAsync(Settings.TelegramProxy);
+        NotifyToast(msg, !ok);
+    }
+
+    public async Task RestartTgProxyIfRunningAsync()
+    {
+        if (TgProxy.CurrentStatus.State != TgProxyState.Running)
+            return;
+
+        Settings.TelegramProxy.EnsureValidDefaults();
+        var (ok, msg) = await TgProxy.RestartAsync(Settings.TelegramProxy);
+        NotifyToast(ok ? "Telegram WS Proxy перезапущен с новыми настройками." : msg, !ok);
+    }
+
+    public string GetTgProxyLink()
+    {
+        Settings.TelegramProxy.EnsureValidDefaults();
+        var status = TgProxy.CurrentStatus;
+        var host = status.State == TgProxyState.Running
+            ? status.ListenHost
+            : (Settings.TelegramProxy.AllowLanAccess ? "0.0.0.0" : "127.0.0.1");
+        var port = status.State == TgProxyState.Running ? status.ListenPort : Settings.TelegramProxy.Port;
+        return MtProtoProtocol.BuildTelegramProxyLink(host, port, Settings.TelegramProxy.Secret);
+    }
+
+    public void OpenTgProxyInTelegram()
+    {
+        var link = GetTgProxyLink();
+        try
+        {
+            Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+            NotifyToast("Открыт запрос подключения прокси в Telegram.");
+        }
+        catch (Exception ex)
+        {
+            NotifyToast($"Не удалось открыть tg://proxy: {ex.Message}. Скопируйте ссылку вручную.", isError: true);
+        }
+    }
+
     public void Dispose()
     {
         Sentinel.Dispose();
+        TgProxy.Dispose();
         Engine.Dispose();
     }
 }

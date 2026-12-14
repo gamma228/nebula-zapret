@@ -6,11 +6,15 @@
         <StackPanel Margin="0,0,4,12">
             <!-- Header -->
             <Grid Margin="0,0,0,14">
-                <StackPanel>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,12,0">
                     <TextBlock Text="Главная" Style="{StaticResource PageTitleStyle}" />
-                    <TextBlock Text="Умный обход блокировок на движке Zapret 2 — нажмите на ядро запуска или выберите режим" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" />
+                    <TextBlock Text="Умный обход блокировок на движке Zapret 2 и встроенный Telegram WS Proxy" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Настроить DNS" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnOpenDnsClick" />
                     <Button Content="Автоподбор пресета" Style="{StaticResource SecondaryButton}" Click="OnOpenAutoPickerClick" />
                 </StackPanel>
@@ -203,6 +207,58 @@
                                 </Grid>
                             </Border>
                         </UniformGrid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Second Main Switch: Telegram WS Proxy -->
+            <Border x:Name="TgProxyCard" Style="{StaticResource CardStyle}" Padding="18,14" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Telegram Paper-Plane Emblem -->
+                    <Grid Grid.Column="0" Width="46" Height="46" Margin="0,0,14,0" VerticalAlignment="Center">
+                        <Ellipse x:Name="TgSwitchHalo" Fill="#16283B" Stroke="#38BDF8" StrokeThickness="1.6" />
+                        <Path x:Name="TgSwitchGlyph"
+                              Data="M 2 9 L 17 2 L 14 16 L 9 12 L 6 15 L 6.5 11 L 14 5 L 5.5 10 Z"
+                              Stroke="#38BDF8"
+                              StrokeThickness="1.5"
+                              StrokeLineJoin="Round"
+                              Width="22" Height="22"
+                              Stretch="Uniform"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- Title + Live Status -->
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Telegram WS Proxy" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                            <Border x:Name="TgStatusChip" Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="TgStatusDot" Width="6" Height="6" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TgStatusChipText" Text="Выключен" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock x:Name="TgProxySubText"
+                                   Text="Независимый локальный MTProto → WebSocket прокси для Telegram (работает отдельно или вместе с Zapret 2)"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource InkSecondaryBrush}"
+                                   Margin="0,3,0,0"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <!-- Quick Actions + Second Independent Toggle Switch -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Открыть в Telegram" Style="{StaticResource SecondaryButton}" Padding="11,6" Margin="0,0,8,0" Click="OnOpenTgInAppClick" />
+                        <Button Content="Ссылка" Style="{StaticResource SecondaryButton}" Padding="10,6" Margin="0,0,8,0" Click="OnCopyTgLinkClick" />
+                        <Button Content="Настроить" Style="{StaticResource SecondaryButton}" Padding="10,6" Margin="0,0,14,0" Click="OnOpenTelegramPageClick" />
+                        <CheckBox x:Name="TgProxyToggle" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" Click="OnTgProxyToggled" />
                     </StackPanel>
                 </Grid>
             </Border>

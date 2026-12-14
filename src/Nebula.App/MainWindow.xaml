@@ -50,8 +50,25 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Status Pill + Window Buttons -->
+                    <!-- Status Pills + Window Buttons -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Border x:Name="TgTitleStatusPill"
+                                Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="10,4"
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Center"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnTgStatusPillClick"
+                                ToolTip="Открыть Telegram WS Proxy">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="TgTitleStatusDot" Width="7" Height="7" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TgTitleStatusText" Text="TG Proxy: Выкл" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
                         <Border x:Name="TitleStatusPill"
                                 Background="{DynamicResource SurfaceBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}"
@@ -62,7 +79,7 @@
                                 VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
                                 <Ellipse x:Name="TitleStatusDot" Width="7" Height="7" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
-                                <TextBlock x:Name="TitleStatusText" Text="Остановлен" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TitleStatusText" Text="DPI: Остановлен" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
 
@@ -145,6 +162,11 @@
                                              Style="{StaticResource NavItemStyle}"
                                              Tag="M 3 3 L 13 3 L 13 13 L 3 13 Z M 6 7 L 10 7 M 6 10 L 10 10"
                                              Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavTelegram"
+                                             Content="Telegram Proxy"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 2 8 L 14 2 L 12 14 L 8 10 L 5.5 13 L 6 9.5 L 12 4.5 L 5 8.5 Z"
+                                             Checked="OnNavChecked" />
 
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="8,12,8,12" />
 
@@ -179,7 +201,7 @@
                                 <TextBlock x:Name="RailStrategyName" Text="Умный оркестратор" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,6" />
                                 <Grid>
                                     <TextBlock x:Name="RailUptimeText" Text="00:00:00" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
-                                    <TextBlock Text="v2.0" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Right" />
+                                    <TextBlock Text="v2.3" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Right" />
                                 </Grid>
                             </StackPanel>
                         </Border>

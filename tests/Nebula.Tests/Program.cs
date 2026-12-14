@@ -1,7 +1,11 @@
+using System.Buffers.Binary;
+using System.Net.Sockets;
+using System.Security.Cryptography;
 using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
 using Nebula.Core.Models;
 using Nebula.Core.SystemTools;
+using Nebula.Core.Telegram;
 
 namespace Nebula.Tests;
 
@@ -263,7 +267,7 @@ internal static class Program
             Assert(EnvironmentAuditor.ParseFirefoxTrrEnabled("""user_pref("network.trr.mode", 3);"""), "Firefox TRR 3");
         });
 
-        Run("SettingsStore saves and loads NebulaSettings including Orchestrator & Tuning", () =>
+        Run("SettingsStore saves and loads NebulaSettings including Orchestrator, Tuning & TelegramProxy", () =>
         {
             var temp = CreateTempDir();
             try
@@ -274,15 +278,151 @@ internal static class Program
                     LaunchMode = LaunchMode.SmartOrchestrator,
                     SelectedStrategyId = "nebula-universal-v14",
                     Orchestrator = new OrchestratorSettings { FailsThreshold = 4, WindowSeconds = 90, RetransThreshold = 2 },
-                    Tuning = new BypassTuningSettings { TlsFakeBlob = "tls_4pda", RepeatsProfile = RepeatsProfile.Aggressive }
+                    Tuning = new BypassTuningSettings { TlsFakeBlob = "tls_4pda", RepeatsProfile = RepeatsProfile.Aggressive },
+                    TelegramProxy = new TelegramProxySettings
+                    {
+                        Port = 1445,
+                        AllowLanAccess = true,
+                        Secret = "0123456789abcdef0123456789abcdef",
+                        PoolSize = 6,
+                        DcRedirects = TelegramProxySettings.MediaFixDc4Only,
+                        FrontingSni = "sprinthost.ru",
+                        AutoStartWithApp = true
+                    }
                 };
                 store.Save(orig);
                 var loaded = store.Load();
                 Assert(loaded.LaunchMode == LaunchMode.SmartOrchestrator, "LaunchMode");
                 Assert(loaded.Orchestrator.FailsThreshold == 4 && loaded.Orchestrator.WindowSeconds == 90, "Orchestrator");
                 Assert(loaded.Tuning.TlsFakeBlob == "tls_4pda" && loaded.Tuning.RepeatsProfile == RepeatsProfile.Aggressive, "Tuning");
+                Assert(loaded.TelegramProxy.Port == 1445 && loaded.TelegramProxy.AllowLanAccess && loaded.TelegramProxy.AutoStartWithApp, "TelegramProxy");
+                Assert(loaded.TelegramProxy.Secret == "0123456789abcdef0123456789abcdef", "TelegramProxy Secret");
             }
             finally { Directory.Delete(temp, recursive: true); }
+        });
+
+        Run("AesCtrStream matches NIST SP 800-38A AES-256-CTR test vector & streaming chunk invariance", () =>
+        {
+            // NIST SP 800-38A F.5.5 CTR-AES256.Encrypt
+            var key = Convert.FromHexString("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+            var iv = Convert.FromHexString("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+            var pt = Convert.FromHexString("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+            var expected = Convert.FromHexString("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5");
+
+            using var enc = new AesCtrStream(key, iv);
+            var ct = enc.Transform(pt);
+            Assert(ct.AsSpan().SequenceEqual(expected), "NIST AES-256-CTR vector mismatch");
+
+            // Chunk-by-chunk decryption must match single-shot decryption
+            using var dec = new AesCtrStream(key, iv);
+            var outBuf = new byte[ct.Length];
+            dec.Transform(ct.AsSpan(0, 7), outBuf.AsSpan(0, 7));
+            dec.Transform(ct.AsSpan(7, 13), outBuf.AsSpan(7, 13));
+            dec.Transform(ct.AsSpan(20), outBuf.AsSpan(20));
+            Assert(outBuf.AsSpan().SequenceEqual(pt), "Chunked AES-256-CTR roundtrip failed");
+        });
+
+        Run("MtProtoProtocol parses obfuscated2 handshakes (normal/media/test DC), rejects wrong secret, and generates valid relay init", () =>
+        {
+            var secretHex = "00112233445566778899aabbccddeeff";
+            Assert(MtProtoProtocol.TryParseSecret(secretHex, out var secret), "Secret parse failed");
+
+            // Build valid client obfuscated2 handshake for DC4 media (-4) with Padded Intermediate (0xDDDDDDDD)
+            var clientInit = BuildTestClientHandshake(secret, MtProtoProtocol.ProtoTagSecure, dcIdx: -4);
+            var parsed = MtProtoProtocol.TryParseClientHandshake(clientInit, secret);
+            Assert(parsed is not null, "Handshake parse returned null");
+            Assert(parsed!.DcId == 4 && parsed.IsMedia && !parsed.IsTestDc && parsed.ProtoInt == MtProtoProtocol.ProtoPaddedIntermediate, "Parsed DC4 media mismatch");
+
+            // Wrong secret must fail
+            var badSecret = Convert.FromHexString("ffeeddccbbaa99887766554433221100");
+            Assert(MtProtoProtocol.TryParseClientHandshake(clientInit, badSecret) is null, "Wrong secret should be rejected");
+
+            // Test DC (+10002)
+            var testDcInit = BuildTestClientHandshake(secret, MtProtoProtocol.ProtoTagAbridged, dcIdx: 10002);
+            var parsedTest = MtProtoProtocol.TryParseClientHandshake(testDcInit, secret);
+            Assert(parsedTest is { DcId: 2, IsMedia: false, IsTestDc: true, ProtoInt: MtProtoProtocol.ProtoAbridged }, "Test DC parse failed");
+
+            // Relay init verification
+            var relayInit = MtProtoProtocol.GenerateRelayInit(MtProtoProtocol.ProtoTagIntermediate, -2);
+            Assert(relayInit.Length == 64, "Relay init must be 64 bytes");
+            using var verifyRelay = new AesCtrStream(relayInit.AsSpan(8, 32), relayInit.AsSpan(40, 16));
+            var decRelay = verifyRelay.Transform(relayInit);
+            Assert(decRelay.AsSpan(56, 4).SequenceEqual(MtProtoProtocol.ProtoTagIntermediate), "Relay proto tag mismatch");
+            Assert(BinaryPrimitives.ReadInt16LittleEndian(decRelay.AsSpan(60, 2)) == -2, "Relay dcIdx mismatch");
+
+            // Proxy link + CF domain decoding
+            var link = MtProtoProtocol.BuildTelegramProxyLink("127.0.0.1", 1443, secretHex);
+            Assert(link == $"tg://proxy?server=127.0.0.1&port=1443&secret=dd{secretHex}", $"Unexpected proxy link: {link}");
+            Assert(MtProtoProtocol.DefaultCfProxyDomains.Count >= 10 && MtProtoProtocol.DefaultCfProxyDomains.All(d => d.EndsWith(".co.uk")), "CF domain decode failed");
+        });
+
+        Run("MtProtoMsgSplitter frames Abridged and Intermediate streams across fragmented TCP reads", () =>
+        {
+            // Intermediate: 2 packets back-to-back (len=8 and len=12), delivered in awkward 5-byte chunks
+            var p1 = new byte[12];
+            BinaryPrimitives.WriteInt32LittleEndian(p1.AsSpan(0, 4), 8);
+            var p2 = new byte[16];
+            BinaryPrimitives.WriteInt32LittleEndian(p2.AsSpan(0, 4), 12);
+            var combined = p1.Concat(p2).ToArray();
+
+            var splitter = new MtProtoMsgSplitter(MtProtoProtocol.ProtoIntermediate);
+            var emitted = new List<byte[]>();
+            for (int i = 0; i < combined.Length; i += 5)
+            {
+                int len = Math.Min(5, combined.Length - i);
+                emitted.AddRange(splitter.Split(combined.AsSpan(i, len), combined.AsSpan(i, len)));
+            }
+
+            Assert(emitted.Count == 2 && emitted[0].Length == 12 && emitted[1].Length == 16, $"Intermediate split mismatch: count={emitted.Count}");
+
+            // Abridged: 1-byte header (words=2 => 8 bytes payload => 9 bytes total) + extended 0x7F header (words=128 => 512 bytes => 516 total)
+            var ab1 = new byte[9];
+            ab1[0] = 2;
+            var ab2 = new byte[516];
+            ab2[0] = 0x7F;
+            ab2[1] = 128;
+            var abAll = ab1.Concat(ab2).ToArray();
+
+            var abSplitter = new MtProtoMsgSplitter(MtProtoProtocol.ProtoAbridged);
+            var abEmitted = abSplitter.Split(abAll, abAll);
+            Assert(abEmitted.Count == 2 && abEmitted[0].Length == 9 && abEmitted[1].Length == 516, "Abridged split mismatch");
+        });
+
+        Run("TgWsProxyService starts, binds localhost port, rejects invalid handshake cleanly, and stops", () =>
+        {
+            using var svc = new TgWsProxyService();
+            int freePort = FindFreeTcpPort();
+            var cfg = new TelegramProxySettings
+            {
+                Port = freePort,
+                AllowLanAccess = false,
+                Secret = MtProtoProtocol.GenerateRandomSecretHex(),
+                PoolSize = 0, // skip external warmup in offline unit test
+                EnableCfProxyFallback = false
+            };
+
+            var (ok, msg) = svc.StartAsync(cfg).GetAwaiter().GetResult();
+            Assert(ok, $"TgWsProxyService start failed: {msg}");
+            Assert(svc.CurrentStatus.State == TgProxyState.Running && svc.CurrentStatus.ListenPort == freePort, "Unexpected running status");
+
+            // Send invalid 64-byte handshake and verify badHandshakes increments without crashing server
+            using (var tcp = new TcpClient())
+            {
+                tcp.Connect("127.0.0.1", freePort);
+                var garbage = new byte[64];
+                RandomNumberGenerator.Fill(garbage);
+                tcp.GetStream().Write(garbage);
+            }
+
+            // Wait briefly for server handler to count bad handshake
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (svc.CurrentStatus.BadHandshakes == 0 && DateTime.UtcNow < deadline)
+                Thread.Sleep(50);
+
+            Assert(svc.CurrentStatus.TotalConnections >= 1 && svc.CurrentStatus.BadHandshakes >= 1, "Bad handshake not recorded");
+
+            svc.StopAsync().GetAwaiter().GetResult();
+            Assert(svc.CurrentStatus.State == TgProxyState.Stopped, "Service did not stop cleanly");
         });
 
         Console.WriteLine();
@@ -316,6 +456,43 @@ internal static class Program
         var dir = Path.Combine(Path.GetTempPath(), "nebula-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         return dir;
+    }
+
+    private static byte[] BuildTestClientHandshake(byte[] secret, byte[] protoTag, short dcIdx)
+    {
+        var init = new byte[64];
+        RandomNumberGenerator.Fill(init);
+        init[0] = 0x42; // non-reserved
+
+        var prekey = init.AsSpan(8, 32);
+        var iv = init.AsSpan(40, 16);
+        Span<byte> keyInput = stackalloc byte[48];
+        prekey.CopyTo(keyInput);
+        secret.CopyTo(keyInput[32..]);
+        var key = SHA256.HashData(keyInput);
+
+        Span<byte> tailPlain = stackalloc byte[8];
+        protoTag.CopyTo(tailPlain);
+        BinaryPrimitives.WriteInt16LittleEndian(tailPlain.Slice(4, 2), dcIdx);
+        tailPlain[6] = 0x11;
+        tailPlain[7] = 0x22;
+
+        using var ctr = new AesCtrStream(key, iv);
+        var encFull = ctr.Transform(init);
+        for (int i = 0; i < 8; i++)
+        {
+            byte ks = (byte)(encFull[56 + i] ^ init[56 + i]);
+            init[56 + i] = (byte)(tailPlain[i] ^ ks);
+        }
+
+        return init;
+    }
+
+    private static int FindFreeTcpPort()
+    {
+        using var l = new TcpListener(System.Net.IPAddress.Loopback, 0);
+        l.Start();
+        return ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
     }
 
     private static string FindRepoRoot()

@@ -8,6 +8,7 @@ using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
 using Nebula.Core.Models;
 using Nebula.Core.SystemTools;
+using Nebula.Core.Telegram;
 
 namespace Nebula.App.Views;
 
@@ -17,31 +18,44 @@ public partial class DashboardView : System.Windows.Controls.UserControl
     private readonly Action _openOrchestrator;
     private readonly Action _openStrategies;
     private readonly Action _openDns;
+    private readonly Action _openTelegram;
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<string, (Ellipse Dot, TextBlock StatusText, TextBlock DetailText)> _serviceCards = new();
     private bool _suppressEvents;
     private bool _probing;
 
-    public DashboardView(AppStateController controller, Action openOrchestrator, Action openStrategies, Action openDns)
+    public DashboardView(
+        AppStateController controller,
+        Action openOrchestrator,
+        Action openStrategies,
+        Action openDns,
+        Action openTelegram)
     {
         InitializeComponent();
         _controller = controller;
         _openOrchestrator = openOrchestrator;
         _openStrategies = openStrategies;
         _openDns = openDns;
+        _openTelegram = openTelegram;
 
         BuildQuickCombos();
         BuildScenarioCards();
         BuildServiceCards();
         SyncFromSettings();
         ApplyEngineStatus(_controller.Engine.CurrentStatus);
+        ApplyTgProxyStatus(_controller.TgProxy.CurrentStatus);
 
         _controller.Engine.StatusChanged += s => Dispatcher.Invoke(() => ApplyEngineStatus(s));
+        _controller.TgProxy.StatusChanged += s => Dispatcher.Invoke(() => ApplyTgProxyStatus(s));
         _controller.StrategiesChanged += () => Dispatcher.Invoke(SyncFromSettings);
         _controller.SettingsChanged += () => Dispatcher.Invoke(SyncFromSettings);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => UpdateUptimeLabel();
+        _timer.Tick += (_, _) =>
+        {
+            UpdateUptimeLabel();
+            ApplyTgProxyStatus(_controller.TgProxy.CurrentStatus);
+        };
         _timer.Start();
 
         Loaded += async (_, _) => await RefreshAutostartToggleAsync();
@@ -399,6 +413,93 @@ public partial class DashboardView : System.Windows.Controls.UserControl
     private void OnOpenOrchestratorClick(object sender, RoutedEventArgs e) => _openOrchestrator();
     private void OnOpenAutoPickerClick(object sender, RoutedEventArgs e) => _openStrategies();
     private void OnOpenDnsClick(object sender, RoutedEventArgs e) => _openDns();
+    private void OnOpenTelegramPageClick(object sender, RoutedEventArgs e) => _openTelegram();
+
+    private void OnOpenTgInAppClick(object sender, RoutedEventArgs e) =>
+        _controller.OpenTgProxyInTelegram();
+
+    private void OnCopyTgLinkClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(_controller.GetTgProxyLink());
+            _controller.NotifyToast("Ссылка tg://proxy скопирована в буфер обмена.");
+        }
+        catch (Exception ex)
+        {
+            _controller.NotifyToast($"Ошибка копирования: {ex.Message}", isError: true);
+        }
+    }
+
+    private async void OnTgProxyToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents)
+            return;
+
+        TgProxyToggle.IsEnabled = false;
+        try { await _controller.ToggleTgProxyAsync(); }
+        finally { TgProxyToggle.IsEnabled = true; }
+    }
+
+    private void ApplyTgProxyStatus(TgProxyStatusSnapshot st)
+    {
+        var activeBrush = (System.Windows.Media.Brush)FindResource("ActiveBrush");
+        var warnBrush = (System.Windows.Media.Brush)FindResource("WarnBrush");
+        var dangerBrush = (System.Windows.Media.Brush)FindResource("DangerBrush");
+        var mutedBrush = (System.Windows.Media.Brush)FindResource("InkMutedBrush");
+        var secondaryBrush = (System.Windows.Media.Brush)FindResource("InkSecondaryBrush");
+        var borderBrush = (System.Windows.Media.Brush)FindResource("BorderBrush");
+        var tgCyan = new SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 189, 248));
+
+        _suppressEvents = true;
+        TgProxyToggle.IsChecked = st.State is TgProxyState.Running or TgProxyState.Starting;
+        _suppressEvents = false;
+
+        switch (st.State)
+        {
+            case TgProxyState.Running:
+                var host = MtProtoProtocol.ResolveLinkHost(st.ListenHost);
+                TgSwitchHalo.Stroke = activeBrush;
+                TgSwitchGlyph.Stroke = activeBrush;
+                TgProxyCard.BorderBrush = activeBrush;
+                TgStatusDot.Fill = activeBrush;
+                TgStatusChipText.Text = $"Активен · {host}:{st.ListenPort}";
+                TgStatusChipText.Foreground = activeBrush;
+                TgProxySubText.Text =
+                    $"Соединений: {st.ActiveConnections} (всего {st.TotalConnections}) · ↑{TgWsProxyService.FormatBytes(st.BytesUp)} ↓{TgWsProxyService.FormatBytes(st.BytesDown)} · {st.LastRouteSummary}";
+                break;
+
+            case TgProxyState.Starting:
+            case TgProxyState.Stopping:
+                TgSwitchHalo.Stroke = warnBrush;
+                TgSwitchGlyph.Stroke = warnBrush;
+                TgProxyCard.BorderBrush = borderBrush;
+                TgStatusDot.Fill = warnBrush;
+                TgStatusChipText.Text = st.State == TgProxyState.Starting ? "Запуск…" : "Остановка…";
+                TgStatusChipText.Foreground = warnBrush;
+                break;
+
+            case TgProxyState.Faulted:
+                TgSwitchHalo.Stroke = dangerBrush;
+                TgSwitchGlyph.Stroke = dangerBrush;
+                TgProxyCard.BorderBrush = dangerBrush;
+                TgStatusDot.Fill = dangerBrush;
+                TgStatusChipText.Text = "Ошибка";
+                TgStatusChipText.Foreground = dangerBrush;
+                TgProxySubText.Text = st.ErrorMessage ?? "Не удалось запустить Telegram WS Proxy.";
+                break;
+
+            default:
+                TgSwitchHalo.Stroke = tgCyan;
+                TgSwitchGlyph.Stroke = tgCyan;
+                TgProxyCard.BorderBrush = borderBrush;
+                TgStatusDot.Fill = mutedBrush;
+                TgStatusChipText.Text = $"Выключен · :{_controller.Settings.TelegramProxy.Port}";
+                TgStatusChipText.Foreground = secondaryBrush;
+                TgProxySubText.Text = "Независимый локальный MTProto → WebSocket прокси для Telegram (работает отдельно или вместе с Zapret 2)";
+                break;
+        }
+    }
 
     private async void OnCheckServicesClick(object sender, RoutedEventArgs e)
     {

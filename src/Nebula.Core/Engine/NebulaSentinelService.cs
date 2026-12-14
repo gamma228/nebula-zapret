@@ -13,6 +13,7 @@ public sealed class NebulaSentinelService : IDisposable
     private readonly ZapretEngineService _engine;
     private readonly Func<bool> _isEnabled;
     private readonly Func<Task> _recoverAction;
+    private readonly Func<Task>? _secondaryRecoverAction;
 
     private DateTimeOffset _lastRecovery = DateTimeOffset.MinValue;
     private bool _userWantsRunning;
@@ -24,11 +25,13 @@ public sealed class NebulaSentinelService : IDisposable
     public NebulaSentinelService(
         ZapretEngineService engine,
         Func<bool> isEnabled,
-        Func<Task> recoverAction)
+        Func<Task> recoverAction,
+        Func<Task>? secondaryRecoverAction = null)
     {
         _engine = engine;
         _isEnabled = isEnabled;
         _recoverAction = recoverAction;
+        _secondaryRecoverAction = secondaryRecoverAction;
 
         _engine.StatusChanged += OnStatusChanged;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
@@ -39,6 +42,9 @@ public sealed class NebulaSentinelService : IDisposable
     /// <summary>Вызывается из окна приложения при пробуждении Windows из сна.</summary>
     public void NotifySystemResume()
     {
+        if (_secondaryRecoverAction is not null && _isEnabled())
+            _ = RunSecondaryRecoveryAsync("выход ПК из режима сна");
+
         if (_userWantsRunning && _isEnabled())
             _ = TriggerRecoveryAsync("выход ПК из режима сна");
     }
@@ -55,8 +61,31 @@ public sealed class NebulaSentinelService : IDisposable
 
     private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
     {
-        if (e.IsAvailable && _userWantsRunning && _isEnabled())
-            _ = TriggerRecoveryAsync("восстановление сетевого подключения");
+        if (e.IsAvailable && _isEnabled())
+        {
+            if (_secondaryRecoverAction is not null)
+                _ = RunSecondaryRecoveryAsync("восстановление сетевого подключения");
+
+            if (_userWantsRunning)
+                _ = TriggerRecoveryAsync("восстановление сетевого подключения");
+        }
+    }
+
+    private async Task RunSecondaryRecoveryAsync(string reason)
+    {
+        if (_disposed || _secondaryRecoverAction is null)
+            return;
+
+        try
+        {
+            await Task.Delay(2500).ConfigureAwait(false);
+            if (!_disposed && _isEnabled())
+                await _secondaryRecoverAction().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _engine.Log(LogLevel.Warning, "Sentinel", $"Сбой перепрогрева TG Proxy ({reason}): {ex.GetBaseException().Message}");
+        }
     }
 
     private async Task TriggerRecoveryAsync(string reason)
