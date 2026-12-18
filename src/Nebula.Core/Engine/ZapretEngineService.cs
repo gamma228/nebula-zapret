@@ -157,7 +157,7 @@ public sealed class ZapretEngineService : IDisposable
 
             if (!File.Exists(_paths.WinWs2Path))
             {
-                var err = $"Не найден движок winws2.exe по пути: {_paths.WinWs2Path}";
+                var err = $"Не найден движок winws2.exe ({_paths.WinWs2Path}). Распакуйте весь архив с папкой engine целиком и проверьте, не удалил ли файл Windows Defender.";
                 SetFault(err);
                 return (false, err);
             }

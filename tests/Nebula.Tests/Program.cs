@@ -425,6 +425,16 @@ internal static class Program
             Assert(svc.CurrentStatus.State == TgProxyState.Stopped, "Service did not stop cleanly");
         });
 
+        Run("Nebula.App.csproj excludes engine binaries from PublishSingleFile & all core binaries exist", () =>
+        {
+            var csproj = File.ReadAllText(Path.Combine(repoRoot, "src", "Nebula.App", "Nebula.App.csproj"));
+            Assert(csproj.Contains("<ExcludeFromSingleFile>true</ExcludeFromSingleFile>"),
+                "engine/**/* MUST have ExcludeFromSingleFile=true so PublishSingleFile does not swallow winws2.exe/cygwin1.dll/WinDivert.dll");
+
+            foreach (var bin in new[] { "winws2.exe", "cygwin1.dll", "WinDivert.dll", "WinDivert64.sys" })
+                Assert(File.Exists(Path.Combine(engineRoot, "bin", bin)), $"Missing engine binary: {bin}");
+        });
+
         Console.WriteLine();
         Console.WriteLine($"TOTAL: {_passed + _failed} | PASSED: {_passed} | FAILED: {_failed}");
         return _failed == 0 ? 0 : 1;

@@ -47,9 +47,46 @@ jobs:
           Remove-Item "$stage/*.pdb" -Force -ErrorAction SilentlyContinue
           Copy-Item README.md, LICENSE, THIRD-PARTY.md, uninstall.cmd $stage -Force
 
+          # Гарантируем, что ВСЕ бинарники движка присутствуют на диске в папке engine/bin/
+          $requiredFiles = @(
+            "$stage/Nebula.exe",
+            "$stage/engine/bin/winws2.exe",
+            "$stage/engine/bin/cygwin1.dll",
+            "$stage/engine/bin/WinDivert.dll",
+            "$stage/engine/bin/WinDivert64.sys",
+            "$stage/engine/lua/nebula-core.lua",
+            "$stage/engine/lists/list-general.txt"
+          )
+          foreach ($req in $requiredFiles) {
+            if (-not (Test-Path $req)) {
+              throw "CRITICAL RELEASE GATE FAILED: Missing required file in staging: $req"
+            }
+          }
+
           $zipName = "Nebula-$ver-win-x64.zip"
           $zipPath = "dist/$zipName"
           Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+
+          # Перепроверяем содержимое самого ZIP-архива перед публикацией релиза
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath))
+          try {
+            $entries = $zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }
+            foreach ($expected in @(
+              "Nebula/Nebula.exe",
+              "Nebula/engine/bin/winws2.exe",
+              "Nebula/engine/bin/cygwin1.dll",
+              "Nebula/engine/bin/WinDivert.dll",
+              "Nebula/engine/bin/WinDivert64.sys",
+              "Nebula/engine/lua/nebula-core.lua"
+            )) {
+              if ($entries -notcontains $expected) {
+                throw "CRITICAL RELEASE GATE FAILED: Missing entry inside ZIP: $expected"
+              }
+            }
+          } finally {
+            $zip.Dispose()
+          }
 
           $zipSha = (Get-FileHash $zipPath -Algorithm SHA256).Hash
           $exeSha = (Get-FileHash "$stage/Nebula.exe" -Algorithm SHA256).Hash
@@ -59,13 +96,14 @@ jobs:
 
           Портативная сборка для Windows 10 / 11 (x64, self-contained — .NET устанавливать не нужно). Собрано прозрачно в GitHub Actions CI из исходного кода этого тега.
 
-          Распакуйте архив в локальную папку (например, ``C:\Nebula``) и запустите ``Nebula.exe``.
+          Распакуйте **весь архив целиком** (включая папку ``engine``) в локальную папку (например, ``C:\Nebula``) и запустите ``Nebula.exe``.
 
           ## Возможности
           - **Умный оркестратор Nebula (``nebula-core.lua``)** — самообучающаяся ротация стратегий по доменам с умной группировкой 29 CDN-семейств (YouTube, Discord, Twitch, Steam, Cloudflare и др.), быстрым RST при дропе и таблицей обученных доменов.
+          - **Встроенный Telegram WS Proxy (второй независимый переключатель)** — нативный MTProto → WebSocket прокси для Telegram с подключением в 1 клик (``tg://proxy``), радаром дата-центров DC1–DC5, режимом Wi-Fi / LAN для телефона, Domain Fronting и CF Fallback.
           - **32 встроенных пресета + гибкий тюнинг** — автоподбор по живым пробам, подмена Fake TLS SNI (13 блобов) и QUIC (12 блобов), множитель повторов, QUIC v2 Upgrade, YouTube 4K WS (``wssize``) и игровой фильтр ``1024-65535``.
           - **Быстрые сценарии в 1 клик** — *Универсальный*, *Киберспорт / Игры*, *Кинотеатр 4K*, *Стелс (Белые SNI)*.
-          - **Nebula Sentinel** — автовосстановление обхода после выхода из сна, смены сети и сбоев.
+          - **Nebula Sentinel** — автовосстановление обхода и перепрогрев Telegram WS Proxy после выхода из сна, смены сети и сбоев.
           - **Центр DNS и ``hosts``** — живой тест скорости DNS (UDP:53 + DoH), IPv4/IPv6, нативный Windows 11 DoH и безопасный редактор ``hosts``.
 
           ## Контрольные суммы (SHA-256)
