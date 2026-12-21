@@ -70,8 +70,8 @@ public static class RobloxCdnFixService
                 "Не удалось получить живые Akamai-адреса для tr.rbxcdn.com (проверьте подключение к интернету).");
         }
 
-        // 3. Параллельно проверяем реальное TCP:443 + TLS SNI=tr.rbxcdn.com рукопожатие и выбираем самый быстрый IP
-        var probeTasks = candidates.Select(ip => ProbeIpTlsAsync(ip, TargetDomain, TimeSpan.FromSeconds(3), ct));
+        // 3. Параллельно проверяем реальное TCP:443 + TLS SNI=tr.rbxcdn.com рукопожатие (до 2 попыток на случай ротации)
+        var probeTasks = candidates.Select(ip => ProbeIpTlsWithRetryAsync(ip, TargetDomain, TimeSpan.FromSeconds(3), ct));
         var results = await Task.WhenAll(probeTasks).ConfigureAwait(false);
         var best = results
             .Where(r => r.Ok)
@@ -231,6 +231,20 @@ public static class RobloxCdnFixService
         }
 
         return unique.Take(8).ToList();
+    }
+
+    private static async Task<(bool Ok, string Ip, int LatencyMs)> ProbeIpTlsWithRetryAsync(
+        string ip,
+        string sniHost,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var first = await ProbeIpTlsAsync(ip, sniHost, timeout, ct).ConfigureAwait(false);
+        if (first.Ok || ct.IsCancellationRequested)
+            return first;
+
+        await Task.Delay(200, ct).ConfigureAwait(false);
+        return await ProbeIpTlsAsync(ip, sniHost, timeout, ct).ConfigureAwait(false);
     }
 
     private static async Task<(bool Ok, string Ip, int LatencyMs)> ProbeIpTlsAsync(

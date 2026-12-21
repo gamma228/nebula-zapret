@@ -38,18 +38,18 @@ public sealed class OrchestratorBuilder
     [
         new(
             "alt11-sferum",
-            "Sferum Fake + SeqOverlap",
+            "Sferum Fake + Disorder (Универсальный)",
             "Универсальный",
-            "STUN + динамический Fake TLS 1.3 (www.sferum.ru) с BadTimestamp + SeqOverlap. Лучший базовый рецепт для РФ.",
+            "Динамический Fake TLS 1.3 (www.sferum.ru) с проверкой Timestamps + обратный Disorder по середине SNI. 100% совместим со всеми роутерами РФ (без дропов Seq < ISN).",
             RequiresTcpTimestamps: true,
             new NativeDesyncRecipe(
-                "alt11-sferum", "Sferum Fake + SeqOverlap", "Универсальный",
-                "STUN + Fake TLS (Sferum) + SeqOverlap.",
+                "alt11-sferum", "Sferum Fake + Disorder (Универсальный)", "Универсальный",
+                "Fake TLS 1.3 (Sferum) + Disorder.",
                 RequiresTcpTimestamps: true,
-                SendFakeStun: true, SendFakeZero4: false, SendFakeTls: true,
+                SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
                 FakeTlsSni: "www.sferum.ru", PoisonMode: FakePoisonMode.BadTimestamp,
                 FakeRepeats: 6, FakeTtl: 4,
-                SplitMode: TcpSplitMode.SeqOverlap, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
+                SplitMode: TcpSplitMode.Disorder, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
                 ZeroIpId: true, QuicFakeRepeats: 4, QuicUpgradeV2: true, QuicPadUdp: true)),
 
         new(
@@ -135,19 +135,35 @@ public sealed class OrchestratorBuilder
 
         new(
             "white-sni-max",
-            "Белый SNI РФ (Max.ru + AutoTTL)",
+            "Белый SNI РФ (Max.ru + AutoTTL + Disorder)",
             "Мобильные сети",
-            "Маскировка под разрешённый российский SNI (max.ru) с авторасчётом TTL по хопам + SeqOverlap.",
+            "Маскировка под разрешённый российский SNI (max.ru) с авторасчётом TTL по хопам + Disorder (без дропов на домашних роутерах).",
             RequiresTcpTimestamps: false,
             new NativeDesyncRecipe(
-                "white-sni-max", "Белый SNI РФ (Max.ru + AutoTTL)", "Мобильные сети",
-                "Белый SNI max.ru + AutoTTL + SeqOverlap.",
+                "white-sni-max", "Белый SNI РФ (Max.ru + AutoTTL + Disorder)", "Мобильные сети",
+                "Белый SNI max.ru + AutoTTL + Disorder.",
                 RequiresTcpTimestamps: false,
                 SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
                 FakeTlsSni: "max.ru", PoisonMode: FakePoisonMode.AutoTtl,
-                FakeRepeats: 8, FakeTtl: 4,
-                SplitMode: TcpSplitMode.SeqOverlap, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
+                FakeRepeats: 6, FakeTtl: 4,
+                SplitMode: TcpSplitMode.Disorder, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
                 ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true)),
+
+        new(
+            "seqovl-sferum",
+            "Deep SeqOverlap 661B (Sferum)",
+            "Спецрежим",
+            "Глубокое TCP-перекрытие (661 Б назад с белым ClientHello Sferum). Для прямых подключений и роутеров, пропускающих Seq < ISN+1.",
+            RequiresTcpTimestamps: true,
+            new NativeDesyncRecipe(
+                "seqovl-sferum", "Deep SeqOverlap 661B (Sferum)", "Спецрежим",
+                "Fake TLS (Sferum) + Deep SeqOverlap 661B.",
+                RequiresTcpTimestamps: true,
+                SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
+                FakeTlsSni: "www.sferum.ru", PoisonMode: FakePoisonMode.BadTimestamp,
+                FakeRepeats: 4, FakeTtl: 4,
+                SplitMode: TcpSplitMode.SeqOverlap, SplitAtPos1: false, SplitAtMidSld: true, SplitAtSldEdges: false,
+                ZeroIpId: true, QuicFakeRepeats: 4, QuicUpgradeV2: true, QuicPadUdp: true)),
 
         new(
             "fake-tls-rnd",

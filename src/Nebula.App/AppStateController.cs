@@ -59,6 +59,10 @@ public sealed class AppStateController : IDisposable
         Strategies = Catalog.LoadAll(Settings.CustomStrategies);
         Settings.IpSetMode = Lists.DetectIpSetMode();
         EnsureServicePacksInitialized();
+
+        // Сразу при запуске Nebula (если запущена от администратора) в фоне проверяем и чиним GeoDNS tr.rbxcdn.com
+        if (Settings.AutoFixRobloxCdn && SystemToolsService.IsAdministrator())
+            TriggerBackgroundRobloxCdnAutoFix();
     }
 
     private void EnsureServicePacksInitialized()
@@ -217,6 +221,8 @@ public sealed class AppStateController : IDisposable
         {
             var (ok, msg) = await Engine.StartSmartOrchestratorAsync(Settings);
             NotifyToast(msg, !ok);
+            if (ok && Settings.AutoFixRobloxCdn)
+                TriggerBackgroundRobloxCdnAutoFix();
         }
         else
         {
@@ -237,6 +243,8 @@ public sealed class AppStateController : IDisposable
         {
             var (ok, msg) = await Engine.StartAsync(strategy, Settings);
             NotifyToast(msg, !ok);
+            if (ok && Settings.AutoFixRobloxCdn)
+                TriggerBackgroundRobloxCdnAutoFix();
         }
         else
         {

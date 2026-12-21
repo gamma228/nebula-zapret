@@ -78,7 +78,7 @@ internal static class Program
             }
 
             // 4. Safe Deep SeqOverlap on Segment 1 (up to 661B strictly < S, 0% TLS corruption under packet reordering!)
-            var sferumRecipe = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "alt11-sferum").NativeRecipe;
+            var sferumRecipe = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "seqovl-sferum").NativeRecipe;
             var ovlOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, sferumRecipe, out int ovlDelta);
             Assert(ovlDelta == 0, "SeqOverlap should not shift stream length");
             var ovlSeg1 = PacketParser.Parse(ovlOut[^2]);
@@ -209,6 +209,10 @@ internal static class Program
             var learned = ctrl.GetLearnedDomains();
             Assert(learned.Any(d => d.Host == "sndcdn.com" && d.StrategyNumber == 2 && d.IsLocked), "Expected locked recipe #2 for sndcdn.com");
             Assert(events.Any(e => e.Kind == "rotate") && events.Any(e => e.Kind == "success"), "Missing rotate/success events");
+
+            // Global Winner Memory: brand-new host should start directly on proven winner (#2, index 1) instead of failing on #1 again!
+            var (_, newHostIdx) = ctrl.SelectRecipe("cloudflare.com");
+            Assert(newHostIdx == 1, $"Global Winner Memory should start new host on proven index 1, got {newHostIdx}");
 
             // Verify short Discord TLS ServerHello + AppData locks recipe and trailing close RST does NOT cause false DPI failure
             var fk = new FlowKey(0xC0A8010Au, 0xA29F80E9u, 55000, 443, L4Protocol.Tcp);

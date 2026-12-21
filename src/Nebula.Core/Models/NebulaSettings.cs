@@ -72,13 +72,13 @@ public sealed class OrchestratorSettings
     /// <summary>Умная группировка CDN-субдоменов (googlevideo, ytimg, discord, twitch, steam и др.).</summary>
     public bool EnableSmartCdnGrouping { get; set; } = true;
     /// <summary>Сколько сбоев подряд нужно для переключения домена на следующую стратегию (fails=N).</summary>
-    public int FailsThreshold { get; set; } = 3;
+    public int FailsThreshold { get; set; } = 2;
 
     /// <summary>Окно времени в секундах для счётчика сбоев (time=N).</summary>
     public int WindowSeconds { get; set; } = 60;
 
     /// <summary>Сколько TCP-ретрансмитов подряд считать тихим дропом DPI (retrans=N).</summary>
-    public int RetransThreshold { get; set; } = 3;
+    public int RetransThreshold { get; set; } = 2;
 
     /// <summary>Посылать локальный RST при тихом дропе, чтобы браузер мгновенно повторил запрос по новой стратегии (reset).</summary>
     public bool SendResetOnSilentDrop { get; set; } = true;

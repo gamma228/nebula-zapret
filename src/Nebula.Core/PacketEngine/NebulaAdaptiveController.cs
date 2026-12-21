@@ -99,6 +99,8 @@ public sealed class NebulaAdaptiveController
 
     private readonly ConcurrentDictionary<string, HostRecord> _hosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<FlowKey, FlowState> _flows = new();
+    private readonly int[] _globalRecipeScores;
+    private readonly object _globalScoreLock = new();
 
     private long _retransmitsDetected;
     private long _rstsDetected;
@@ -119,6 +121,34 @@ public sealed class NebulaAdaptiveController
         _window = TimeSpan.FromSeconds(Math.Clamp(settings.WindowSeconds, 15, 300));
         _retransThreshold = Math.Clamp(settings.RetransThreshold, 1, 6);
         _emitEvent = emitEvent;
+        _globalRecipeScores = new int[_recipes.Count];
+    }
+
+    private int GetBestGlobalRecipeIndex()
+    {
+        lock (_globalScoreLock)
+        {
+            int bestIdx = 0;
+            int bestScore = _globalRecipeScores[0];
+            for (int i = 1; i < _globalRecipeScores.Length; i++)
+            {
+                if (_globalRecipeScores[i] > bestScore)
+                {
+                    bestScore = _globalRecipeScores[i];
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
+    }
+
+    private void UpdateGlobalScore(int recipeIndex, int delta)
+    {
+        lock (_globalScoreLock)
+        {
+            int idx = Math.Clamp(recipeIndex, 0, _globalRecipeScores.Length - 1);
+            _globalRecipeScores[idx] = Math.Clamp(_globalRecipeScores[idx] + delta, -50, 50);
+        }
     }
 
     public int ActiveFlowCount => _flows.Count;
@@ -186,14 +216,15 @@ public sealed class NebulaAdaptiveController
             return (_recipes[0], 0);
 
         bool created = false;
+        int startIdx = GetBestGlobalRecipeIndex();
         var rec = _hosts.GetOrAdd(hostKey, _ =>
         {
             created = true;
-            return new HostRecord(_recipes.Count);
+            return new HostRecord(_recipes.Count) { CurrentIndex = startIdx };
         });
 
         if (created)
-            _emitEvent(new OrchestratorEvent(DateTimeOffset.Now, "init", $"{hostKey} → старт с рецепта #1 ({_recipes[0].Name})", hostKey, 1));
+            _emitEvent(new OrchestratorEvent(DateTimeOffset.Now, "init", $"{hostKey} → старт с рецепта #{rec.CurrentIndex + 1} ({_recipes[rec.CurrentIndex].Name})", hostKey, rec.CurrentIndex + 1));
 
         int idx = Math.Clamp(rec.CurrentIndex, 0, _recipes.Count - 1);
         return (_recipes[idx], idx);
@@ -326,6 +357,7 @@ public sealed class NebulaAdaptiveController
 
             int cur = Math.Clamp(failedIndex, 0, _recipes.Count - 1);
             rec.Scores[cur] = Math.Max(-20, rec.Scores[cur] - 2);
+            UpdateGlobalScore(cur, -2);
 
             // Выбираем следующий лучший рецепт по адаптивному скорингу
             int bestIdx = (cur + 1) % _recipes.Count;
@@ -361,6 +393,7 @@ public sealed class NebulaAdaptiveController
         {
             int idx = Math.Clamp(recipeIndex, 0, _recipes.Count - 1);
             rec.Scores[idx] = Math.Min(10, rec.Scores[idx] + 1);
+            UpdateGlobalScore(idx, +1);
             rec.FailureCount = 0;
             rec.UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -396,6 +429,8 @@ public sealed class NebulaAdaptiveController
     {
         _hosts.Clear();
         _flows.Clear();
+        lock (_globalScoreLock)
+            Array.Clear(_globalRecipeScores);
     }
 
     private void MaybeCleanupStaleFlows()

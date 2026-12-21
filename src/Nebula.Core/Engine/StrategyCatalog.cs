@@ -328,10 +328,10 @@ public sealed class StrategyCatalog
             new(new StrategyInfo
             {
                 Id = "nebula-universal-v14",
-                Name = "Nebula Universal V3 (Sferum + SeqOverlap)",
-                Description = "Флагманский статический профиль для РФ: STUN + Fake TLS 1.3 (Sferum) + SeqOverlap + QUIC v2 + YouTube 4K + GameFilter.",
+                Name = "Nebula Universal V3 (Sferum + Disorder)",
+                Description = "Флагманский статический профиль для РФ: Fake TLS 1.3 (Sferum) + обратный Disorder + QUIC v2 + YouTube 4K + GameFilter. 100% совместим со всеми роутерами.",
                 Category = "Nebula",
-                RawArguments = "poison=badts split=seqoverlap sni=www.sferum.ru repeats=6 stun=true",
+                RawArguments = "poison=badts split=disorder sni=www.sferum.ru repeats=6",
                 IsRecommended = true, UsesTcpTimestamps = true, SortOrder = 3
             },
             [r["alt11-sferum"]]),
