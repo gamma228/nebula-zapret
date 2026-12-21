@@ -37,7 +37,7 @@ public sealed record BlobOption(string Id, string Label)
 }
 
 /// <summary>
-/// Загружает 8 фирменных пресетов Nebula (включая умные Circular-оркестраторы на базе bol-van/zapret2),
+/// Загружает 8 фирменных пресетов Nebula (включая умный адаптивный оркестратор Nebula),
 /// 24 стратегии Flowseal 2.0.0 и пользовательские стратегии. Компилирует аргументы winws2.exe
 /// с учётом GameFilter, YouTube WS, Fake SNI/QUIC переопределений, повторов и доп. флагов.
 /// </summary>
@@ -212,8 +212,27 @@ public sealed class StrategyCatalog
             "--name=\"Discord Media\" --filter-tcp=2053,2083,2087,2096,8443 --hostlist-domains=discord.media --payload=tls_client_hello --lua-desync=fake:blob=tls_google:tcp_ts=-600000:repeats=8 --lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_google --new ";
 
         const string GameFilterSections =
-            "--name=\"GameFilter TCP\" --filter-tcp=%GameFilterTCP% --ipset=\"%LISTS%ipset-all.txt\" --import=i --out-range=-n4 --payload=tls_client_hello --lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6 --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --payload=unknown --lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6:payload=all --new " +
+            "--name=\"GameFilter TCP\" --filter-tcp=%GameFilterTCP% --ipset=\"%LISTS%ipset-all.txt\" --import=i --out-range=-n4 --payload=tls_client_hello --lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=8 --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=8 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --payload=http_req --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=8 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --payload=unknown --lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=8:payload=all --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=8:payload=all --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:payload=all --new " +
             "--name=\"GameFilter UDP\" --filter-udp=%GameFilterUDP% --ipset=\"%LISTS%ipset-all.txt\" --import=i --out-range=-n4 --payload=all --lua-desync=fake:blob=ACTIVE_GAME:repeats=10:payload=all";
+
+        const string AutoPilotTcpStrategies =
+            "--payload=tls_client_hello " +
+            "--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6:strategy=1 --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=6:strategy=1 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:strategy=1 " +
+            "--lua-desync=fake:blob=tls_google:tcp_ts=-600000:repeats=6:strategy=2 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero:strategy=2 " +
+            "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-600000:ip_id=zero:strategy=3 " +
+            "--lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6:strategy=4 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5:strategy=4 --lua-desync=multisplit:pos=sld,sld+3,endhost-1:seqovl=600:seqovl_pattern=tls_google3:ip_id=zero:strategy=4 " +
+            "--lua-desync=fake:blob=tls_4pda:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6:strategy=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero:strategy=5 " +
+            "--payload=http_req " +
+            "--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=4:strategy=1 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:strategy=1 " +
+            "--lua-desync=multidisorder:pos=method+2,midsld:strategy=2 " +
+            "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-600000:strategy=3 " +
+            "--lua-desync=multisplit:pos=method+2:strategy=4 " +
+            "--lua-desync=multidisorder:pos=method+2:strategy=5 ";
+
+        const string AutoPilotQuicStrategies =
+            "--lua-desync=fake:blob=quic_google2:repeats=4:strategy=1 --lua-desync=udplen:increment=32:min=1200:max=1300:strategy=1 " +
+            "--lua-desync=quic_upgrade:strategy=2 --lua-desync=fake:blob=quic_google3:repeats=6:strategy=2 " +
+            "--lua-desync=fake:blob=quic_4pda:repeats=6:strategy=3 ";
 
         return
         [
@@ -222,7 +241,7 @@ public sealed class StrategyCatalog
             {
                 Id = "nebula-smart-circular",
                 Name = "Nebula Auto-Pilot (Умный оркестратор)",
-                Description = "Фирменный самообучающийся оркестратор Nebula (nebula-core.lua): 5 рецептов в кольце + умная группировка CDN-семейств + быстрый RST + YouTube WS.",
+                Description = "Фирменный самообучающийся оркестратор Nebula (nebula-core.lua): раздельный обход доменов и IPSet + 5 рецептов + CDN-группировка + быстрый RST.",
                 Category = "Умные",
                 IsRecommended = true,
                 IsSmartOrchestrator = true,
@@ -234,25 +253,18 @@ public sealed class StrategyCatalog
                     "--ctrack-disable=0 --ipcache-hostname=1 --ipcache-lifetime=8400 --blob=zero4:0x00000000 " +
                     "--lua-init=@\"%LUA%blobs.lua\" --lua-init=@\"%LUA%zapret-lib.lua\" --lua-init=@\"%LUA%zapret-antidpi.lua\" --lua-init=@\"%LUA%zapret-auto.lua\" --lua-init=@\"%LUA%nebula-core.lua\" --lua-init=@\"%LUA%quic-upgrade.lua\" " +
                     Templates + DiscordSections +
-                    "--name=\"Nebula Auto-Pilot TCP\" --filter-tcp=80,443,8443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --ipset=\"%LISTS%ipset-all.txt\" --import=h --in-range=-s34228 " +
+                    "--name=\"Nebula Auto-Pilot Domain TCP\" --filter-tcp=80,443,8443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --in-range=-s34228 " +
                     "--lua-desync=nebula_orchestrator:fails=3:time=60:retrans=3:inseq=4096:maxseq=32768:reset:hostkey=nebula_hostkey:key=nb_tcp " +
-                    "--payload=tls_client_hello " +
-                    "--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6:strategy=1 --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=6:strategy=1 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:strategy=1 " +
-                    "--lua-desync=fake:blob=tls_google:tcp_ts=-600000:repeats=6:strategy=2 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero:strategy=2 " +
-                    "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-600000:ip_id=zero:strategy=3 " +
-                    "--lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6:strategy=4 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5:strategy=4 --lua-desync=multisplit:pos=sld,sld+3,endhost-1:seqovl=600:seqovl_pattern=tls_google3:ip_id=zero:strategy=4 " +
-                    "--lua-desync=fake:blob=tls_4pda:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6:strategy=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero:strategy=5 " +
-                    "--payload=http_req " +
-                    "--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=4:strategy=1 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:strategy=1 " +
-                    "--lua-desync=multidisorder:pos=method+2,midsld:strategy=2 " +
-                    "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-600000:strategy=3 " +
-                    "--lua-desync=multisplit:pos=method+2:strategy=4 " +
-                    "--lua-desync=multidisorder:pos=method+2:strategy=5 --new " +
-                    "--name=\"Nebula Auto-Pilot QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=quic_initial " +
+                    AutoPilotTcpStrategies + "--new " +
+                    "--name=\"Nebula Auto-Pilot IP TCP\" --filter-tcp=80,443,8443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --in-range=-s34228 " +
+                    "--lua-desync=nebula_orchestrator:fails=3:time=60:retrans=3:inseq=4096:maxseq=32768:reset:hostkey=nebula_hostkey:key=nb_ip_tcp " +
+                    AutoPilotTcpStrategies + "--new " +
+                    "--name=\"Nebula Auto-Pilot Domain QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=quic_initial " +
                     "--lua-desync=nebula_orchestrator:fails=3:time=60:udp_out=4:udp_in=1:hostkey=nebula_hostkey:key=nb_udp " +
-                    "--lua-desync=fake:blob=quic_google2:repeats=4:strategy=1 --lua-desync=udplen:increment=32:min=1200:max=1300:strategy=1 " +
-                    "--lua-desync=quic_upgrade:strategy=2 --lua-desync=fake:blob=quic_google3:repeats=6:strategy=2 " +
-                    "--lua-desync=fake:blob=quic_4pda:repeats=6:strategy=3 --new " +
+                    AutoPilotQuicStrategies + "--new " +
+                    "--name=\"Nebula Auto-Pilot IP QUIC\" --filter-udp=443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=quic_initial " +
+                    "--lua-desync=nebula_orchestrator:fails=3:time=60:udp_out=4:udp_in=1:hostkey=nebula_hostkey:key=nb_ip_udp " +
+                    AutoPilotQuicStrategies + "--new " +
                     GameFilterSections
             },
 
@@ -261,7 +273,7 @@ public sealed class StrategyCatalog
             {
                 Id = "nebula-smart-lite",
                 Name = "Nebula Auto-Pilot Lite (Быстрый)",
-                Description = "Облегчённый умный оркестратор Nebula на 3 быстрые стратегии с CDN-группировкой и минимальной нагрузкой на CPU.",
+                Description = "Облегчённый умный оркестратор Nebula на 3 быстрые стратегии для доменов и IPSet с минимальной нагрузкой на CPU.",
                 Category = "Умные",
                 IsRecommended = true,
                 IsSmartOrchestrator = true,
@@ -273,7 +285,7 @@ public sealed class StrategyCatalog
                     "--ctrack-disable=0 --ipcache-hostname=1 --blob=zero4:0x00000000 " +
                     "--lua-init=@\"%LUA%blobs.lua\" --lua-init=@\"%LUA%zapret-lib.lua\" --lua-init=@\"%LUA%zapret-antidpi.lua\" --lua-init=@\"%LUA%zapret-auto.lua\" --lua-init=@\"%LUA%nebula-core.lua\" " +
                     Templates + DiscordSections +
-                    "--name=\"Nebula Lite TCP\" --filter-tcp=80,443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --in-range=-s34228 " +
+                    "--name=\"Nebula Lite Domain TCP\" --filter-tcp=80,443,8443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --in-range=-s34228 " +
                     "--lua-desync=nebula_orchestrator:fails=2:time=45:retrans=2:reset:hostkey=nebula_hostkey:key=nb_lite " +
                     "--payload=tls_client_hello " +
                     "--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=5:strategy=1 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:strategy=1 " +
@@ -281,7 +293,9 @@ public sealed class StrategyCatalog
                     "--lua-desync=fake:blob=tls_4pda:tcp_seq=-10000:tcp_ack=-66000:repeats=5:strategy=3 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero:strategy=3 " +
                     "--payload=http_req " +
                     "--lua-desync=multisplit:pos=method+2:strategy=1 --lua-desync=hostfakesplit:host=www.google.com:strategy=2 --lua-desync=multidisorder:pos=method+2:strategy=3 --new " +
-                    "--name=\"QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=5 --new " +
+                    "--name=\"Nebula Lite IP TLS\" --filter-tcp=80,443,8443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --new " +
+                    "--name=\"Domain QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=5 --new " +
+                    "--name=\"IP QUIC\" --filter-udp=443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=8 --new " +
                     GameFilterSections
             },
 
@@ -318,7 +332,8 @@ public sealed class StrategyCatalog
                 SortOrder = 4,
                 RawArguments =
                     CommonHeader + Templates + DiscordSections.Replace(":tcp_ts=-600000", ":tcp_seq=-10000:tcp_ack=-66000") +
-                    "--name=\"Domain Quic\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=6 --new " +
+                    "--name=\"Domain Quic\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=6 --new " +
+                    "--name=\"IP Quic\" --filter-udp=443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=10 --new " +
                     "--name=\"Youtube BadSeq\" --filter-tcp=443 --hostlist=\"%LISTS%list-google.txt\" --payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7 --lua-desync=fake:blob=tls_google2:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero --new " +
                     "--name=\"Domain TLS BadSeq\" --filter-tcp=80,443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_4pda:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero --payload=http_req --lua-desync=multidisorder:pos=method+2 --new " +
                     "--name=\"IP TLS BadSeq\" --filter-tcp=80,443,8443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_4pda:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero --new " +
@@ -330,17 +345,19 @@ public sealed class StrategyCatalog
             {
                 Id = "nebula-gaming-ultra",
                 Name = "Nebula Gaming Ultra (Низкий пинг)",
-                Description = "Оптимизирован для онлайн-игр, Discord Voice и Steam/Riot/Roblox: минимальный overhead, приоритет UDP и STUN.",
+                Description = "Оптимизирован для онлайн-игр, текстур/аудио CDN, Discord Voice и Roblox/Steam: минимальный overhead + полный обход IPSet.",
                 Category = "Nebula",
                 IsRecommended = true,
                 UsesTcpTimestamps = true,
                 SortOrder = 5,
                 RawArguments =
                     CommonHeader + Templates + DiscordSections +
-                    "--name=\"Gaming & General TLS\" --filter-tcp=80,443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_steamstatic:tcp_ts=-600000:repeats=5 --lua-desync=multisplit:pos=1,midsld --new " +
-                    "--name=\"Gaming QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_steamstatic:repeats=5 --new " +
-                    "--name=\"GameFilter TCP Fast\" --filter-tcp=%GameFilterTCP% --ipset=\"%LISTS%ipset-all.txt\" --import=i --out-range=-n3 --payload=tls_client_hello --lua-desync=fake:blob=tls_steamstatic:tcp_ts=-600000:repeats=4 --lua-desync=multisplit:pos=1 --new " +
-                    "--name=\"GameFilter UDP Fast\" --filter-udp=%GameFilterUDP% --ipset=\"%LISTS%ipset-all.txt\" --import=i --out-range=-n3 --payload=all --lua-desync=fake:blob=ACTIVE_GAME:repeats=8:payload=all"
+                    "--name=\"Gaming & General TLS\" --filter-tcp=80,443,8443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_steamstatic:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1,midsld --payload=http_req --lua-desync=multisplit:pos=method+2 --new " +
+                    "--name=\"Gaming IP TLS\" --filter-tcp=80,443,8443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --new " +
+                    "--name=\"Gaming Domain QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_steamstatic:repeats=5 --new " +
+                    "--name=\"Gaming IP QUIC\" --filter-udp=443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=8 --new " +
+                    "--name=\"GameFilter TCP Fast\" --filter-tcp=%GameFilterTCP% --ipset=\"%LISTS%ipset-all.txt\" --import=i --out-range=-n4 --payload=tls_client_hello --lua-desync=fake:blob=tls_steamstatic:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1,midsld --payload=http_req --lua-desync=multisplit:pos=method+2 --payload=unknown --lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6:payload=all --new " +
+                    "--name=\"GameFilter UDP Fast\" --filter-udp=%GameFilterUDP% --ipset=\"%LISTS%ipset-all.txt\" --import=i --out-range=-n4 --payload=all --lua-desync=fake:blob=ACTIVE_GAME:repeats=10:payload=all"
             },
 
             // 6. Nebula YouTube 4K Max
@@ -391,8 +408,10 @@ public sealed class StrategyCatalog
                 SortOrder = 8,
                 RawArguments =
                     CommonHeader + Templates + DiscordSections +
-                    "--name=\"White SNI QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_lemana:repeats=5 --lua-desync=fake:blob=quic_5ka:repeats=4 --new " +
-                    "--name=\"White SNI TLS\" --filter-tcp=80,443,8443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_onetrust:tcp_ts=-600000:repeats=8 --lua-desync=fake:blob=tls_5ka:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1:seqovl=664:seqovl_pattern=tls_onetrust --payload=http_req --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=5 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --new " +
+                    "--name=\"White SNI Domain QUIC\" --filter-udp=443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_lemana:repeats=5 --lua-desync=fake:blob=quic_5ka:repeats=4 --new " +
+                    "--name=\"White SNI IP QUIC\" --filter-udp=443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=quic_initial --lua-desync=fake:blob=quic_lemana:repeats=6 --lua-desync=fake:blob=quic_5ka:repeats=4 --new " +
+                    "--name=\"White SNI Domain TLS\" --filter-tcp=80,443,8443 --hostlist=\"%LISTS%list-general.txt\" --hostlist=\"%LISTS%list-general-user.txt\" --hostlist=\"%LISTS%list-google.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_onetrust:tcp_ts=-600000:repeats=8 --lua-desync=fake:blob=tls_5ka:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1:seqovl=664:seqovl_pattern=tls_onetrust --payload=http_req --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=5 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --new " +
+                    "--name=\"White SNI IP TLS\" --filter-tcp=80,443,8443 --ipset=\"%LISTS%ipset-all.txt\" --import=h --payload=tls_client_hello --lua-desync=fake:blob=tls_onetrust:tcp_ts=-600000:repeats=8 --lua-desync=fake:blob=tls_5ka:tcp_ts=-600000:repeats=6 --lua-desync=multisplit:pos=1:seqovl=664:seqovl_pattern=tls_onetrust --payload=http_req --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=5 --lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum --new " +
                     GameFilterSections
             }
         ];

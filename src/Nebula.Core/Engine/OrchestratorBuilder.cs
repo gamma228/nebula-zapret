@@ -307,89 +307,117 @@ public sealed class OrchestratorBuilder
             args.Add("--new");
         }
 
-        // 3. ГЛАВНЫЙ УМНЫЙ АДАПТИВНЫЙ ОРКЕСТРАТОР TCP (nebula_orchestrator + nebula_hostkey)
+        // 3. ГЛАВНЫЙ УМНЫЙ АДАПТИВНЫЙ ОРКЕСТРАТОР TCP:
+        // ВАЖНО: в winws2 --hostlist и --ipset в одном профиле работают как логическое И!
+        // Поэтому Domain TCP (по спискам доменов) и IP TCP (по ipset-all.txt) обязаны быть РАЗДЕЛЬНЫМИ профилями (--new).
         bool hasNebulaLua = File.Exists(Path.Combine(_paths.LuaDir, "nebula-core.lua"));
         string orchFunc = hasNebulaLua ? "nebula_orchestrator" : "circular";
         string hostKeyPart = hasNebulaLua && orch.EnableSmartCdnGrouping ? ":hostkey=nebula_hostkey" : string.Empty;
 
-        string orchTcpArg = $"{orchFunc}:fails={fails}:time={window}:retrans={retrans}:inseq=4096:maxseq=32768"
-            + (orch.SendResetOnSilentDrop ? ":reset" : string.Empty)
-            + hostKeyPart
-            + ":key=nebula_tcp";
-
-        args.Add("--name=Nebula Smart TCP");
-        args.Add("--filter-tcp=80,443,8443");
-        args.Add($"--hostlist={listGeneral}");
-        args.Add($"--hostlist={listGeneralUser}");
-        args.Add($"--hostlist={listGoogle}");
-        args.Add($"--ipset={ipsetAll}");
-        args.Add("--import=h");
-        args.Add("--in-range=-s34228");
-        args.Add($"--lua-desync={orchTcpArg}");
-
-        // Добавляем все выбранные рецепты с тегами strategy=1..N
-        for (int i = 0; i < recipes.Count; i++)
+        void AppendTcpOrchestratorProfile(string profileName, string keyName, bool useHostlists)
         {
-            int num = i + 1;
-            var recipe = recipes[i];
+            string orchTcpArg = $"{orchFunc}:fails={fails}:time={window}:retrans={retrans}:inseq=4096:maxseq=32768"
+                + (orch.SendResetOnSilentDrop ? ":reset" : string.Empty)
+                + hostKeyPart
+                + $":key={keyName}";
 
-            args.Add("--payload=tls_client_hello");
-            foreach (var action in recipe.TlsActions)
-                args.Add($"--lua-desync={ApplyTuningToAction(action, settings.Tuning)}:strategy={num}");
-
-            args.Add("--payload=http_req");
-            foreach (var action in recipe.HttpActions)
-                args.Add($"--lua-desync={ApplyTuningToAction(action, settings.Tuning)}:strategy={num}");
-        }
-
-        args.Add("--new");
-
-        // 4. УМНЫЙ ОРКЕСТРАТОР UDP / QUIC (порт 443)
-        if (settings.Tuning.QuicMode != QuicBypassMode.Disabled)
-        {
-            var quicBlob = settings.Tuning.QuicFakeBlob == "default" ? "quic_google2" : settings.Tuning.QuicFakeBlob;
-            args.Add("--name=Nebula Smart QUIC (Circular)");
-            args.Add("--filter-udp=443");
-            args.Add($"--hostlist={listGeneral}");
-            args.Add($"--hostlist={listGeneralUser}");
-            args.Add($"--hostlist={listGoogle}");
-            args.Add($"--ipset={ipsetAll}");
-            args.Add("--import=h");
-            args.Add("--payload=quic_initial");
-
-            if (orch.EnableUdpOrchestrator)
+            args.Add($"--name={profileName}");
+            args.Add("--filter-tcp=80,443,8443");
+            if (useHostlists)
             {
-                args.Add($"--lua-desync={orchFunc}:fails={fails}:time={window}:udp_out=4:udp_in=1{hostKeyPart}:key=nebula_udp");
-
-                // Стратегия 1: QUIC Fake + udplen
-                args.Add($"--lua-desync=fake:blob={quicBlob}:repeats={ScaleRepeats(4, settings.Tuning.RepeatsProfile)}:strategy=1");
-                args.Add("--lua-desync=udplen:increment=32:min=1200:max=1300:strategy=1");
-
-                // Стратегия 2: QUIC Upgrade v2 + Fake Google3
-                if (settings.Tuning.QuicMode == QuicBypassMode.UpgradeV2
-                    && File.Exists(Path.Combine(_paths.LuaDir, "quic-upgrade.lua")))
-                {
-                    args.Add("--lua-desync=quic_upgrade:strategy=2");
-                    args.Add($"--lua-desync=fake:blob=quic_google3:repeats={ScaleRepeats(6, settings.Tuning.RepeatsProfile)}:strategy=2");
-                }
-                else
-                {
-                    args.Add($"--lua-desync=fake:blob=quic_google:repeats={ScaleRepeats(8, settings.Tuning.RepeatsProfile)}:strategy=2");
-                }
-
-                // Стратегия 3: Белый QUIC (4pda / lemana)
-                args.Add($"--lua-desync=fake:blob=quic_4pda:repeats={ScaleRepeats(6, settings.Tuning.RepeatsProfile)}:strategy=3");
-                args.Add($"--lua-desync=fake:blob=quic_lemana:repeats={ScaleRepeats(4, settings.Tuning.RepeatsProfile)}:strategy=3");
+                args.Add($"--hostlist={listGeneral}");
+                args.Add($"--hostlist={listGeneralUser}");
+                args.Add($"--hostlist={listGoogle}");
             }
             else
             {
-                args.Add($"--lua-desync=fake:blob={quicBlob}:repeats={ScaleRepeats(6, settings.Tuning.RepeatsProfile)}");
+                args.Add($"--ipset={ipsetAll}");
+            }
+
+            args.Add("--import=h");
+            args.Add("--in-range=-s34228");
+            args.Add($"--lua-desync={orchTcpArg}");
+
+            for (int i = 0; i < recipes.Count; i++)
+            {
+                int num = i + 1;
+                var recipe = recipes[i];
+
+                args.Add("--payload=tls_client_hello");
+                foreach (var action in recipe.TlsActions)
+                    args.Add($"--lua-desync={ApplyTuningToAction(action, settings.Tuning)}:strategy={num}");
+
+                args.Add("--payload=http_req");
+                foreach (var action in recipe.HttpActions)
+                    args.Add($"--lua-desync={ApplyTuningToAction(action, settings.Tuning)}:strategy={num}");
             }
 
             args.Add("--new");
         }
 
-        // 5. Игровой фильтр (TCP + UDP)
+        AppendTcpOrchestratorProfile("Nebula Smart Domain TCP", "nebula_tcp", useHostlists: true);
+        AppendTcpOrchestratorProfile("Nebula Smart IP TCP", "nebula_ip_tcp", useHostlists: false);
+
+        // 4. УМНЫЙ ОРКЕСТРАТОР UDP / QUIC (порт 443) — также раздельно Domain QUIC и IP QUIC!
+        if (settings.Tuning.QuicMode != QuicBypassMode.Disabled)
+        {
+            var quicBlob = settings.Tuning.QuicFakeBlob == "default" ? "quic_google2" : settings.Tuning.QuicFakeBlob;
+
+            void AppendQuicOrchestratorProfile(string profileName, string keyName, bool useHostlists)
+            {
+                args.Add($"--name={profileName}");
+                args.Add("--filter-udp=443");
+                if (useHostlists)
+                {
+                    args.Add($"--hostlist={listGeneral}");
+                    args.Add($"--hostlist={listGeneralUser}");
+                    args.Add($"--hostlist={listGoogle}");
+                }
+                else
+                {
+                    args.Add($"--ipset={ipsetAll}");
+                }
+
+                args.Add("--import=h");
+                args.Add("--payload=quic_initial");
+
+                if (orch.EnableUdpOrchestrator)
+                {
+                    args.Add($"--lua-desync={orchFunc}:fails={fails}:time={window}:udp_out=4:udp_in=1{hostKeyPart}:key={keyName}");
+
+                    // Стратегия 1: QUIC Fake + udplen
+                    args.Add($"--lua-desync=fake:blob={quicBlob}:repeats={ScaleRepeats(4, settings.Tuning.RepeatsProfile)}:strategy=1");
+                    args.Add("--lua-desync=udplen:increment=32:min=1200:max=1300:strategy=1");
+
+                    // Стратегия 2: QUIC Upgrade v2 + Fake Google3
+                    if (settings.Tuning.QuicMode == QuicBypassMode.UpgradeV2
+                        && File.Exists(Path.Combine(_paths.LuaDir, "quic-upgrade.lua")))
+                    {
+                        args.Add("--lua-desync=quic_upgrade:strategy=2");
+                        args.Add($"--lua-desync=fake:blob=quic_google3:repeats={ScaleRepeats(6, settings.Tuning.RepeatsProfile)}:strategy=2");
+                    }
+                    else
+                    {
+                        args.Add($"--lua-desync=fake:blob=quic_google:repeats={ScaleRepeats(8, settings.Tuning.RepeatsProfile)}:strategy=2");
+                    }
+
+                    // Стратегия 3: Белый QUIC (4pda / lemana)
+                    args.Add($"--lua-desync=fake:blob=quic_4pda:repeats={ScaleRepeats(6, settings.Tuning.RepeatsProfile)}:strategy=3");
+                    args.Add($"--lua-desync=fake:blob=quic_lemana:repeats={ScaleRepeats(4, settings.Tuning.RepeatsProfile)}:strategy=3");
+                }
+                else
+                {
+                    args.Add($"--lua-desync=fake:blob={quicBlob}:repeats={ScaleRepeats(6, settings.Tuning.RepeatsProfile)}");
+                }
+
+                args.Add("--new");
+            }
+
+            AppendQuicOrchestratorProfile("Nebula Smart Domain QUIC", "nebula_udp", useHostlists: true);
+            AppendQuicOrchestratorProfile("Nebula Smart IP QUIC", "nebula_ip_udp", useHostlists: false);
+        }
+
+        // 5. Игровой фильтр (TCP + UDP — включая текстуры, ассеты и звук на портах 1024–65535)
         if (settings.GameFilterMode != GameFilterMode.Disabled)
         {
             if (settings.GameFilterMode is GameFilterMode.All or GameFilterMode.Tcp)
@@ -400,11 +428,16 @@ public sealed class OrchestratorBuilder
                 args.Add("--import=i");
                 args.Add("--out-range=-n4");
                 args.Add("--payload=tls_client_hello");
-                args.Add("--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6");
-                args.Add("--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=6");
+                args.Add("--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=8");
+                args.Add("--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=8");
+                args.Add("--lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum");
+                args.Add("--payload=http_req");
+                args.Add("--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=8");
                 args.Add("--lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum");
                 args.Add("--payload=unknown");
-                args.Add("--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=6:payload=all");
+                args.Add("--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=8:payload=all");
+                args.Add("--lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=8:payload=all");
+                args.Add("--lua-desync=multisplit:pos=1:seqovl=661:seqovl_pattern=tls_sferum:payload=all");
                 args.Add("--new");
             }
 

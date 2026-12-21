@@ -218,7 +218,7 @@ public sealed class NebulaSettings
     public string GameFilterUdpPorts { get; set; } = "1024-65535";
     public YoutubeWsMode YoutubeWsMode { get; set; } = YoutubeWsMode.WsDisorder;
     public IpSetMode IpSetMode { get; set; } = IpSetMode.Loaded;
-    public List<string> EnabledServicePacks { get; set; } = ["youtube", "discord", "cloudflare"];
+    public List<string> EnabledServicePacks { get; set; } = ["youtube", "discord", "cloudflare", "games", "social"];
     public bool AutoStartBypassOnLaunch { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartMinimized { get; set; } = false;
@@ -328,7 +328,7 @@ public sealed class SettingsStore
             loaded.TelegramProxy ??= new TelegramProxySettings();
             loaded.TelegramProxy.EnsureValidDefaults();
             loaded.CustomStrategies ??= [];
-            loaded.EnabledServicePacks ??= ["youtube", "discord", "cloudflare"];
+            loaded.EnabledServicePacks ??= ["youtube", "discord", "cloudflare", "games", "social"];
             return loaded;
         }
         catch

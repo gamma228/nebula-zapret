@@ -59,11 +59,11 @@ public sealed class NetworkProbeService
         ("YouTube", "www.youtube.com"),
         ("YouTube CDN", "i.ytimg.com"),
         ("Discord", "discord.com"),
-        ("Discord Gateway", "gateway.discord.gg"),
         ("Discord CDN", "cdn.discordapp.com"),
-        ("Cloudflare", "www.cloudflare.com"),
-        ("GitHub", "github.com"),
-        ("Steam", "store.steampowered.com")
+        ("SoundCloud", "soundcloud.com"),
+        ("SoundCloud Audio", "a-v2.sndcdn.com"),
+        ("Roblox / CDN", "www.roblox.com"),
+        ("Cloudflare", "www.cloudflare.com")
     ];
 
     public static IReadOnlyList<(string Name, string Host)> BenchmarkTargets { get; } =
@@ -71,7 +71,7 @@ public sealed class NetworkProbeService
         ("YouTube", "www.youtube.com"),
         ("Googlevideo", "redirector.googlevideo.com"),
         ("Discord", "discord.com"),
-        ("Discord CDN", "cdn.discordapp.com"),
+        ("SoundCloud", "soundcloud.com"),
         ("Cloudflare", "www.cloudflare.com")
     ];
 

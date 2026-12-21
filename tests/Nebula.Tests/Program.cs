@@ -435,6 +435,34 @@ internal static class Program
                 Assert(File.Exists(Path.Combine(engineRoot, "bin", bin)), $"Missing engine binary: {bin}");
         });
 
+        Run("No profile across Orchestrator or ALL 32 presets combines --hostlist and --ipset in the same --new section (AND-bug guard)", () =>
+        {
+            var paths = new NebulaPaths(repoRoot, engineRoot);
+            var settings = new NebulaSettings
+            {
+                GameFilterMode = GameFilterMode.All,
+                YoutubeWsMode = YoutubeWsMode.WsDisorder
+            };
+
+            var orchCompiled = new OrchestratorBuilder(paths).Build(settings);
+            AssertNoCombinedHostlistAndIpset("SmartOrchestrator", orchCompiled.Arguments);
+            Assert(orchCompiled.Arguments.Contains("--name=Nebula Smart Domain TCP"), "Missing Domain TCP profile");
+            Assert(orchCompiled.Arguments.Contains("--name=Nebula Smart IP TCP"), "Missing IP TCP profile");
+            Assert(orchCompiled.Arguments.Contains("--name=Nebula Smart Domain QUIC"), "Missing Domain QUIC profile");
+            Assert(orchCompiled.Arguments.Contains("--name=Nebula Smart IP QUIC"), "Missing IP QUIC profile");
+
+            var catalog = new StrategyCatalog(paths);
+            foreach (var preset in catalog.LoadAll())
+            {
+                var compiled = catalog.Compile(preset, settings);
+                AssertNoCombinedHostlistAndIpset(preset.Name, compiled.Arguments);
+            }
+
+            var listGeneral = File.ReadAllText(Path.Combine(engineRoot, "lists", "list-general.txt"));
+            foreach (var requiredDomain in new[] { "soundcloud.com", "sndcdn.com", "soundcloud.cloud", "roblox.com", "rbxcdn.com", "cloudfront.net", "fastly.net" })
+                Assert(listGeneral.Contains(requiredDomain, StringComparison.OrdinalIgnoreCase), $"Missing {requiredDomain} in list-general.txt");
+        });
+
         Console.WriteLine();
         Console.WriteLine($"TOTAL: {_passed + _failed} | PASSED: {_passed} | FAILED: {_failed}");
         return _failed == 0 ? 0 : 1;
@@ -496,6 +524,39 @@ internal static class Program
         }
 
         return init;
+    }
+
+    private static void AssertNoCombinedHostlistAndIpset(string name, IReadOnlyList<string> args)
+    {
+        bool hasHostlist = false;
+        bool hasIpset = false;
+        string currentProfile = "(header)";
+
+        void Flush()
+        {
+            Assert(!(hasHostlist && hasIpset),
+                $"Profile '{currentProfile}' in '{name}' combines --hostlist and --ipset (winws2 treats this as AND, dropping IPSet/CDN traffic!)");
+            hasHostlist = false;
+            hasIpset = false;
+            currentProfile = "(unnamed)";
+        }
+
+        foreach (var arg in args)
+        {
+            if (arg == "--new")
+            {
+                Flush();
+                continue;
+            }
+            if (arg.StartsWith("--name=", StringComparison.Ordinal))
+                currentProfile = arg["--name=".Length..];
+            else if (arg.StartsWith("--hostlist=", StringComparison.Ordinal) || arg.StartsWith("--hostlist-domains=", StringComparison.Ordinal))
+                hasHostlist = true;
+            else if (arg.StartsWith("--ipset=", StringComparison.Ordinal))
+                hasIpset = true;
+        }
+
+        Flush();
     }
 
     private static int FindFreeTcpPort()

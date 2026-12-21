@@ -280,7 +280,7 @@
                     <Grid Margin="0,0,0,12">
                         <StackPanel>
                             <TextBlock Text="Доступность сервисов" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock x:Name="ProbeSummaryText" Text="Реальные проверки DNS → TCP → TLS → HTTP для YouTube, Discord, Cloudflare, GitHub и Steam" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                            <TextBlock x:Name="ProbeSummaryText" Text="Реальные проверки DNS → TCP → TLS → HTTP для YouTube, Discord, SoundCloud, Roblox и Cloudflare" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
                         </StackPanel>
                         <Button x:Name="CheckServicesBtn"
                                 Content="Проверить сейчас"

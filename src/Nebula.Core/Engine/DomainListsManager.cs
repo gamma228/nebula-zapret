@@ -42,14 +42,16 @@ public sealed class DomainListsManager
             "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
             "claude.ai", "anthropic.com", "gemini.google.com", "perplexity.ai", "grok.com", "x.ai", "huggingface.co"
         ]),
-        new("games", "Игры (Riot, Epic, Roblox, EA)", "Лаунчеры, авторизация и игровые CDN", [
-            "roblox.com", "rbxcdn.com", "epicgames.com", "unrealengine.com",
+        new("games", "Игры (Roblox, VRChat, Riot, Epic, EA)", "Лаунчеры, авторизация и игровые CDN текстур и звука", [
+            "roblox.com", "rbxcdn.com", "rbxtrk.com", "rbxinfra.net", "rbx.com", "robloxlabs.com", "simulprod.com",
+            "vrchat.com", "vrchat.cloud", "epicgames.com", "unrealengine.com",
             "riotgames.com", "leagueoflegends.com", "ea.com", "battle.net", "ubisoft.com", "rockstargames.com"
         ]),
-        new("social", "Соцсети и музыка", "X/Twitter, Instagram, Reddit, Spotify, SoundCloud", [
+        new("social", "Соцсети и музыка", "SoundCloud, Spotify, X/Twitter, Instagram, Reddit", [
+            "soundcloud.com", "sndcdn.com", "soundcloud.cloud",
+            "spotify.com", "scdn.co", "spotifycdn.com",
             "x.com", "twitter.com", "twimg.com", "t.co",
-            "instagram.com", "cdninstagram.com", "reddit.com", "redd.it",
-            "spotify.com", "scdn.co", "soundcloud.com", "sndcdn.com", "pinterest.com"
+            "instagram.com", "cdninstagram.com", "reddit.com", "redd.it", "pinterest.com"
         ]),
         new("dev", "Разработка", "GitHub, Docker, npm, PyPI, Figma, Notion", [
             "github.com", "githubusercontent.com", "githubassets.com",

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
 using Nebula.Core.Models;
@@ -49,6 +50,29 @@ public sealed class AppStateController : IDisposable
 
         Strategies = Catalog.LoadAll(Settings.CustomStrategies);
         Settings.IpSetMode = Lists.DetectIpSetMode();
+        EnsureServicePacksInitialized();
+    }
+
+    private void EnsureServicePacksInitialized()
+    {
+        try
+        {
+            if (Settings.EnabledServicePacks.Count == 0)
+                return;
+
+            bool needsInit = !File.Exists(Lists.GeneralUserPath)
+                || !File.ReadAllText(Lists.GeneralUserPath).Contains(DomainListsManager.PacksBeginMarker, StringComparison.Ordinal);
+
+            if (needsInit)
+            {
+                var existingCustom = Lists.ReadCustomBypassDomains();
+                Lists.SaveBypassDomains(Settings.EnabledServicePacks, existingCustom);
+            }
+        }
+        catch
+        {
+            // Не блокируем запуск приложения при read-only диске
+        }
     }
 
     public StrategyInfo GetSelectedStrategy()
