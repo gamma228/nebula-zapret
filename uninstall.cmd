@@ -1,5 +1,5 @@
 @echo off
-rem Cleanly removes Nebula system integration (autostart task, WinDivert service, Defender exclusion).
+rem Cleanly removes Nebula system integration (Nebula process, autostart task, Firewall rule, WinDivert service, Defender exclusion).
 setlocal
 set "ROOT=%~dp0"
 
@@ -10,15 +10,20 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo Stopping winws2.exe...
-taskkill /f /im winws2.exe >nul 2>&1
+echo Stopping Nebula.exe...
+taskkill /f /im Nebula.exe >nul 2>&1
 
 echo Removing Nebula autostart task...
 schtasks /delete /tn "NebulaDPI" /f >nul 2>&1
 
+echo Removing Windows Firewall rule for Telegram LAN proxy...
+netsh advfirewall firewall delete rule name="Nebula Telegram WS Proxy (LAN)" >nul 2>&1
+
 echo Removing WinDivert driver services...
 sc stop WinDivert >nul 2>&1
 sc delete WinDivert >nul 2>&1
+sc stop WinDivert14 >nul 2>&1
+sc delete WinDivert14 >nul 2>&1
 sc stop Monkey >nul 2>&1
 sc delete Monkey >nul 2>&1
 

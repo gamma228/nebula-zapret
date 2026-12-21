@@ -1,4 +1,4 @@
-# Nebula v3.0
+# Nebula v3.1
 
 Полностью собственный высокопроизводительный клиент обхода DPI для Windows 10/11 на **нативном пакетном движке Nebula Core (.NET 9)** — без `winws2.exe`, без `cygwin1.dll`, без Lua и сторонних `.bat`/`.bin` файлов. Единственный внешний системный компонент — официальный WHQL-подписанный драйвер перехвата пакетов Windows **WinDivert 2.2**.
 
@@ -10,15 +10,17 @@
 
 ---
 
-## Архитектура и возможности Nebula Core v3.0
+## Архитектура и возможности Nebula Core v3.1
 
 * **100% нативный пакетный движок на C# (.NET 9):**
-  * Прямой zero-allocation цикл поверх `WinDivert 2.2` (16 МБ буфер ядра) внутри одного процесса `Nebula.exe` — запуск за ~50 мс, минимальное потребление RAM/CPU.
+  * Прямой zero-allocation цикл поверх `WinDivert 2.2` (**32 МБ** буфер ядра + `FastPassthrough` для установленных видео/игровых потоков) внутри одного процесса `Nebula.exe` — запуск за ~50 мс, минимальное потребление RAM/CPU.
   * **Динамический генератор Fake TLS 1.3 и QUIC Initial в памяти** — формирует валидный TLS ClientHello с любым белым SNI (`www.sferum.ru`, `max.ru`, `4pda.to`, `www.google.com`, `steamstatic.com`, `5ka.ru` или своим доменом), GREASE, рандомным SessionID и X25519 KeyShare.
-  * **Полный набор техник обхода ТСПУ РФ:** `MultiSplit`, `Disorder` (обратная сегментация), `SeqOverlap`, `HostFakeSplit`, отравление фейков (`BadTimestamp`, `BadSeqAck`, `AutoTTL`, `LowTTL`, `BadChecksum`), **YouTube 4K Window Clamp** (обход 16 КБ троттлинга), нативная дешифровка **QUIC Initial (RFC 9001 HKDF + AES-128-GCM)**, **QUIC v2 Patch + UDP Padding**, **Discord Voice / STUN** и **GameFilter TCP/UDP**.
-  * **Сверхбыстрый поиск целей:** суффиксное дерево `DomainSuffixTrie` ($O(\text{len})$) + бинарный индекс `Ipv4RangeIndex` по 33 000+ подсетям за ~50 наносекунд (строгое разделение Domain и IP профилей по логическому ИЛИ).
-* **Встроенный адаптивный оркестратор Nebula:**
-  * Работает прямо в памяти пакетного цикла: ловит входящие TCP RST, ретрансмиты ClientHello (тихий дроп ТСПУ) и HTTP-редиректы провайдера за микросекунды, отправляет локальный RST для мгновенного переподключения браузера и закрепляет победивший рецепт по каждому из **42 CDN-семейств** (YouTube, Discord, SoundCloud, Roblox, VRChat, Twitch, Cloudflare, Fastly и др.).
+  * **Полный набор техник обхода ТСПУ РФ:** `MultiSplit`, `Disorder` (обратная сегментация), `TLS Record Split` (разрез `ClientHello` на 2 валидные TLS-записи с точным пересчётом `Seq/Ack/SACK`), `Deep SeqOverlap` (до 661 Б), `HostFakeSplit`, отравление фейков (**`TCP MD5Sig` RFC 2385**, `BadTimestamp` с проверкой `SYN-ACK`, `BadSeqAck`, `AutoTTL`, `LowTTL`, `BadChecksum`), **YouTube 4K Window Clamp**, нативная дешифровка **QUIC Initial (RFC 9001)**, **QUIC v2 Patch + UDP Padding**, защита **Discord Voice / Go Live WebRTC (DTLS/RTP/RTCP)** и **GameFilter TCP/UDP**.
+  * **Сверхбыстрый поиск целей:** суффиксное дерево `DomainSuffixTrie` ($O(\text{len})$) + бинарный индекс `Ipv4RangeIndex` по 33 000+ подсетям (включая Roblox AS22697) за ~50 наносекунд (строгое разделение Domain и IP профилей по логическому ИЛИ).
+* **Встроенный адаптивный оркестратор Nebula (с Global Winner Memory):**
+  * Работает прямо в памяти пакетного цикла: ловит входящие TCP RST, TLS Fatal Alert, ретрансмиты ClientHello (тихий дроп ТСПУ) и HTTP-редиректы провайдера, закрепляет победивший рецепт по **TLS ServerHello** для каждого из **42 CDN-семейств** и сразу стартует новые домены с уже найденного лучшего рецепта провайдера.
+* **Авто-фикс Roblox CDN без VPN (`tr.rbxcdn.com`):**
+  * Автоматически обходит пустой ответ GeoDNS Roblox в РФ: динамически находит самый быстрый живой Akamai IP (через `trak.rbxcdn.com` / `1.1.1.1` DoH), проверяет реальное TLS-рукопожатие и закрепляет его в изолированном блоке `# BEGIN NEBULA` файла `hosts` — картинки, аватары, профили и инвентарь грузятся напрямую без VPN.
 * **Встроенный Telegram WS Proxy (второй независимый переключатель) + QR-код:**
   * Нативный MTProto → WebSocket прокси на .NET 9 (AES-256-CTR), работает отдельно или вместе с Nebula Core (не требует прав администратора).
   * Подключение в 1 клик (`tg://proxy`), **живой QR-код** прямо в окне для подключения телефона по Wi-Fi (с автонастройкой Windows Firewall), **Радар DC1–DC5**, Domain Fronting и CF Fallback.
