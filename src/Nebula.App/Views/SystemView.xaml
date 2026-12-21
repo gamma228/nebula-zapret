@@ -111,6 +111,18 @@
                         <CheckBox x:Name="AutoTsToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" Click="OnSettingToggled" />
                     </Grid>
 
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                            <TextBlock Text="Авто-фикс картинок, профилей и инвентаря Roblox (без VPN)" FontSize="13.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="При блокировке GeoDNS tr.rbxcdn.com автоматически находит живой Akamai IP и закрепляет его в блоке Nebula файла hosts" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoFixRobloxToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" Click="OnSettingToggled" />
+                    </Grid>
+
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -164,6 +176,7 @@
                     <TextBlock x:Name="DefenderStatusText" Text="Статус исключения Defender: проверяю…" FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,12" />
 
                     <WrapPanel>
+                        <Button x:Name="FixRobloxBtn" Content="Починить Roblox CDN (картинки / профили)" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Click="OnFixRobloxCdnClick" />
                         <Button x:Name="DefenderBtn" Content="Добавить папку Nebula в исключения Defender" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnAddDefenderClick" />
                         <Button Content="Очистить DNS-кэш Windows" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnFlushDnsClick" />
                         <Button Content="Сбросить драйвер WinDivert / Monkey" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnResetWinDivertClick" />

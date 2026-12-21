@@ -165,8 +165,25 @@ internal static class Program
             var ipIndex = Ipv4RangeIndex.LoadFromFiles(treatEmptyAsAny: false, Path.Combine(engineRoot, "lists", "ipset-all.txt"));
             Assert(ipIndex.RangeCount > 1000, $"Expected >1000 merged IP ranges, got {ipIndex.RangeCount}");
             Assert(Ipv4RangeIndex.TryParseIpv4Cidr("1.1.1.1", out uint cfIp, out _), "IP parse failed");
+            Assert(Ipv4RangeIndex.TryParseIpv4Cidr("128.116.21.3", out uint rbxIp, out _) && ipIndex.Contains(rbxIp), "Roblox AS22697 128.116.0.0/17 must be in ipset-all");
             Assert(!ipIndex.Contains(0x7F000001u), "127.0.0.1 must not be in ipset-all");
             _ = cfIp;
+        });
+
+        Run("PacketParser detects WebRTC DTLS & RTP/RTCP (Discord Go Live protection) and RobloxCdnFixService parses DoH JSON", () =>
+        {
+            byte[] dtlsClientHello = [0x16, 0xFE, 0xFD, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x20, 0x01];
+            Assert(PacketParser.InspectL7(L4Protocol.Udp, dtlsClientHello).Kind == L7PayloadKind.Dtls, "DTLS ClientHello detection failed");
+
+            byte[] rtcpPli = [0x81, 0xCE, 0x00, 0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+            Assert(PacketParser.InspectL7(L4Protocol.Udp, rtcpPli).Kind == L7PayloadKind.RtpOrRtcp, "RTCP PLI detection failed");
+
+            byte[] rtpVideo = [0x90, 0xE0, 0x12, 0x34, 0x00, 0x01, 0x02, 0x03, 0xAA, 0xBB, 0xCC, 0xDD];
+            Assert(PacketParser.InspectL7(L4Protocol.Udp, rtpVideo).Kind == L7PayloadKind.RtpOrRtcp, "RTP video packet detection failed");
+
+            const string dohSample = """{"Status":0,"Answer":[{"name":"tr.rbxcdn.com","type":5,"data":"trns1.rbxcdn.com."},{"name":"a1831.dscd.akamai.net","type":1,"data":"2.16.153.47"},{"name":"a1831.dscd.akamai.net","type":1,"data":"23.215.2.103"}]}""";
+            var parsedIps = RobloxCdnFixService.ParseCloudflareDohIpv4Answers(dohSample);
+            Assert(parsedIps.Count == 2 && parsedIps[0] == "2.16.153.47" && parsedIps[1] == "23.215.2.103", "Cloudflare DoH A-record parser failed");
         });
 
         Run("NebulaAdaptiveController groups 42 CDN families, rotates on DPI RST/retransmit & locks on success", () =>

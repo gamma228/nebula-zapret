@@ -70,6 +70,7 @@ public sealed class NebulaAdaptiveController
         public string? HostKey;
         public string? RawHost;
         public bool IsYoutubeMedia;
+        public bool FastPassthrough;
         public bool SawSynAck;
         public bool ServerSawTimestamps;
         public bool ClientClosed;
@@ -79,12 +80,13 @@ public sealed class NebulaAdaptiveController
         public byte? ServerTtl;
         public int OutPacketCount;
         public uint InitialClientHelloSeq;
+        public int TlsRecord2Boundary;
         public int ClientHelloRetransmits;
         public long ServerPayloadBytes;
         public bool OutcomeRecorded;
         public int AppliedRecipeIndex;
         public int OutSeqDelta;
-        public DateTimeOffset LastActivity;
+        public long LastActivityTickMs;
     }
 
     private readonly IReadOnlyList<NativeDesyncRecipe> _recipes;
@@ -102,6 +104,7 @@ public sealed class NebulaAdaptiveController
     private long _rstsDetected;
     private long _redirectsDetected;
     private long _rotationsCount;
+    private long _lastCleanupTickMs;
 
     public NebulaAdaptiveController(
         IReadOnlyList<NativeDesyncRecipe> recipes,
@@ -156,10 +159,9 @@ public sealed class NebulaAdaptiveController
     /// <summary>Сбрасывает состояние потока при новом TCP SYN (защита от переиспользования эфемерных портов).</summary>
     public FlowState ResetFlow(FlowKey key)
     {
-        if (_flows.Count > MaxTrackedFlows)
-            CleanupStaleFlows();
+        MaybeCleanupStaleFlows();
 
-        var fresh = new FlowState { LastActivity = DateTimeOffset.UtcNow };
+        var fresh = new FlowState { LastActivityTickMs = Environment.TickCount64 };
         _flows[key] = fresh;
         return fresh;
     }
@@ -169,11 +171,11 @@ public sealed class NebulaAdaptiveController
 
     public FlowState GetOrCreateFlow(FlowKey key)
     {
-        if (_flows.Count > MaxTrackedFlows)
-            CleanupStaleFlows();
+        MaybeCleanupStaleFlows();
 
-        var state = _flows.GetOrAdd(key, _ => new FlowState { LastActivity = DateTimeOffset.UtcNow });
-        state.LastActivity = DateTimeOffset.UtcNow;
+        long now = Environment.TickCount64;
+        var state = _flows.GetOrAdd(key, _ => new FlowState { LastActivityTickMs = now });
+        state.LastActivityTickMs = now;
         return state;
     }
 
@@ -228,7 +230,7 @@ public sealed class NebulaAdaptiveController
         if (!_flows.TryGetValue(key, out var flow))
             return;
 
-        flow.LastActivity = DateTimeOffset.UtcNow;
+        flow.LastActivityTickMs = Environment.TickCount64;
 
         if ((parsed.TcpFlags & (TcpFlags.Syn | TcpFlags.Ack)) == (TcpFlags.Syn | TcpFlags.Ack))
         {
@@ -396,12 +398,33 @@ public sealed class NebulaAdaptiveController
         _flows.Clear();
     }
 
+    private void MaybeCleanupStaleFlows()
+    {
+        if (_flows.Count <= MaxTrackedFlows)
+            return;
+
+        long now = Environment.TickCount64;
+        long prev = Volatile.Read(ref _lastCleanupTickMs);
+        if (now - prev < 30_000)
+            return;
+
+        if (Interlocked.CompareExchange(ref _lastCleanupTickMs, now, prev) == prev)
+            CleanupStaleFlows();
+    }
+
     public void CleanupStaleFlows()
     {
-        var cutoff = DateTimeOffset.UtcNow.AddSeconds(-90);
+        long now = Environment.TickCount64;
         foreach (var (k, v) in _flows)
         {
-            if (v.LastActivity < cutoff)
+            long idleMs = now - v.LastActivityTickMs;
+            // Долгоживущие WebSocket-соединения с TLS Record Split (+5 байт, напр. Discord Gateway / *.discord.media)
+            // нельзя выкидывать через 90 секунд — держим до закрытия сокета или 60 минут тишины!
+            long maxIdleMs = (v.OutSeqDelta != 0 && !v.ClientClosed)
+                ? 3_600_000L
+                : (v.ClientClosed ? 30_000L : 120_000L);
+
+            if (idleMs > maxIdleMs)
                 _flows.TryRemove(k, out _);
         }
     }

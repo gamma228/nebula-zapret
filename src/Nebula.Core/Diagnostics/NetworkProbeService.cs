@@ -62,7 +62,8 @@ public sealed class NetworkProbeService
         ("Discord CDN", "cdn.discordapp.com"),
         ("SoundCloud", "soundcloud.com"),
         ("SoundCloud Audio", "a-v2.sndcdn.com"),
-        ("Roblox / CDN", "www.roblox.com"),
+        ("Roblox", "www.roblox.com"),
+        ("Roblox CDN (Картинки)", "tr.rbxcdn.com"),
         ("Cloudflare", "www.cloudflare.com")
     ];
 

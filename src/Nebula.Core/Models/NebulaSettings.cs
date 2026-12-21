@@ -224,6 +224,7 @@ public sealed class NebulaSettings
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartMinimized { get; set; } = false;
     public bool AutoEnableTcpTimestamps { get; set; } = true;
+    public bool AutoFixRobloxCdn { get; set; } = true;
     public NebulaTheme Theme { get; set; } = NebulaTheme.Obsidian;
     public OrchestratorSettings Orchestrator { get; set; } = new();
     public BypassTuningSettings Tuning { get; set; } = new();

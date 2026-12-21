@@ -43,7 +43,7 @@ public sealed class DomainListsManager
             "claude.ai", "anthropic.com", "gemini.google.com", "perplexity.ai", "grok.com", "x.ai", "huggingface.co"
         ]),
         new("games", "Игры (Roblox, VRChat, Riot, Epic, EA)", "Лаунчеры, авторизация и игровые CDN текстур и звука", [
-            "roblox.com", "rbxcdn.com", "rbxtrk.com", "rbxinfra.net", "rbx.com", "robloxlabs.com", "simulprod.com",
+            "roblox.com", "rbxcdn.com", "tr.rbxcdn.com", "trak.rbxcdn.com", "rbxtrk.com", "rbxinfra.net", "rbx.com", "robloxlabs.com", "simulprod.com",
             "vrchat.com", "vrchat.cloud", "epicgames.com", "unrealengine.com",
             "riotgames.com", "leagueoflegends.com", "ea.com", "battle.net", "ubisoft.com", "rockstargames.com"
         ]),

@@ -74,6 +74,8 @@ scdn.co
 spotifycdn.com
 roblox.com
 rbxcdn.com
+tr.rbxcdn.com
+trak.rbxcdn.com
 rbxtrk.com
 rbxinfra.net
 rbx.com

@@ -32,6 +32,7 @@ public partial class SystemView : System.Windows.Controls.UserControl
         AutoBypassToggle.IsChecked = _controller.Settings.AutoStartBypassOnLaunch;
         TrayOnCloseToggle.IsChecked = _controller.Settings.MinimizeToTrayOnClose;
         AutoTsToggle.IsChecked = _controller.Settings.AutoEnableTcpTimestamps;
+        AutoFixRobloxToggle.IsChecked = _controller.Settings.AutoFixRobloxCdn;
         StartMinimizedToggle.IsChecked = _controller.Settings.StartMinimized;
         ThemeCombo.SelectedIndex = _controller.Settings.Theme == NebulaTheme.Graphite ? 1 : 0;
         GamePortsBox.Text = _controller.Settings.GameFilterTcpPorts;
@@ -124,6 +125,7 @@ public partial class SystemView : System.Windows.Controls.UserControl
         _controller.Settings.AutoStartBypassOnLaunch = AutoBypassToggle.IsChecked == true;
         _controller.Settings.MinimizeToTrayOnClose = TrayOnCloseToggle.IsChecked == true;
         _controller.Settings.AutoEnableTcpTimestamps = AutoTsToggle.IsChecked == true;
+        _controller.Settings.AutoFixRobloxCdn = AutoFixRobloxToggle.IsChecked == true;
         _controller.Settings.StartMinimized = StartMinimizedToggle.IsChecked == true;
         _controller.SaveSettings();
         _controller.NotifyToast("Настройки сохранены.");
@@ -164,6 +166,21 @@ public partial class SystemView : System.Windows.Controls.UserControl
             ? $"Статус исключения Defender: папка {_controller.Paths.AppRoot} уже в исключениях."
             : "Статус исключения Defender: нет (при срабатывании на WinDivert можно добавить только папку Nebula).";
         DefenderBtn.IsEnabled = !excluded;
+    }
+
+    private async void OnFixRobloxCdnClick(object sender, RoutedEventArgs e)
+    {
+        FixRobloxBtn.IsEnabled = false;
+        FixRobloxBtn.Content = "Подбираю быстрый Akamai IP…";
+        try
+        {
+            await _controller.RunRobloxCdnFixAsync(forceReprobe: true);
+        }
+        finally
+        {
+            FixRobloxBtn.Content = "Починить Roblox CDN (картинки / профили)";
+            FixRobloxBtn.IsEnabled = true;
+        }
     }
 
     private async void OnAddDefenderClick(object sender, RoutedEventArgs e)

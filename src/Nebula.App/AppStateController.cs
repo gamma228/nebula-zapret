@@ -31,6 +31,8 @@ public sealed class AppStateController : IDisposable
     public event Action? SettingsChanged;
     public event Action<string, bool>? ToastRequested;
 
+    private int _robloxAutoFixStarted;
+
     public AppStateController(NebulaPaths paths, SettingsStore store, NebulaSettings settings)
     {
         Paths = paths;
@@ -157,17 +159,52 @@ public sealed class AppStateController : IDisposable
 
     public async Task StartActiveModeAsync()
     {
+        bool startedOk;
         if (Settings.LaunchMode == LaunchMode.SmartOrchestrator)
         {
             var (ok, msg) = await Engine.StartSmartOrchestratorAsync(Settings);
+            startedOk = ok;
             NotifyToast(msg, !ok);
         }
         else
         {
             var strategy = GetSelectedStrategy();
             var (ok, msg) = await Engine.StartAsync(strategy, Settings);
+            startedOk = ok;
             NotifyToast(msg, !ok);
         }
+
+        if (startedOk && Settings.AutoFixRobloxCdn)
+            TriggerBackgroundRobloxCdnAutoFix();
+    }
+
+    private void TriggerBackgroundRobloxCdnAutoFix()
+    {
+        if (Interlocked.Exchange(ref _robloxAutoFixStarted, 1) != 0)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var res = await RobloxCdnFixService.EnsureRobloxCdnFixedAsync(forceReprobe: false).ConfigureAwait(false);
+                Engine.Log(res.Ok ? LogLevel.Info : LogLevel.Warning, "RobloxCDN", res.Message);
+                if (res.Ok && res.Changed)
+                    NotifyToast(res.Message);
+            }
+            catch
+            {
+                // Не прерываем работу обхода при временном отсутствии сети
+            }
+        });
+    }
+
+    public async Task<RobloxCdnFixResult> RunRobloxCdnFixAsync(bool forceReprobe = true)
+    {
+        var res = await RobloxCdnFixService.EnsureRobloxCdnFixedAsync(forceReprobe: forceReprobe);
+        Engine.Log(res.Ok ? LogLevel.Info : LogLevel.Warning, "RobloxCDN", res.Message);
+        NotifyToast(res.Message, !res.Ok);
+        return res;
     }
 
     public async Task ActivateSmartOrchestratorAsync(bool startIfStopped = true)
@@ -346,11 +383,16 @@ public sealed class AppStateController : IDisposable
             }
         }
 
-        onStep?.Invoke("3/5 Очищаю DNS-кэш Windows…");
+        onStep?.Invoke("3/6 Проверяю и чиню Roblox CDN (картинки/профили без VPN)…");
+        var rbxFix = await RobloxCdnFixService.EnsureRobloxCdnFixedAsync(forceReprobe: false);
+        Engine.Log(rbxFix.Ok ? LogLevel.Info : LogLevel.Warning, "RobloxCDN", rbxFix.Message);
+        notes.Add(rbxFix.Ok ? (rbxFix.Changed ? $"Roblox CDN → {rbxFix.ResolvedIp}" : "Roblox CDN OK") : "Roblox CDN: требуется ручной тест");
+
+        onStep?.Invoke("4/6 Очищаю DNS-кэш Windows…");
         await SystemToolsService.FlushDnsCacheAsync();
         notes.Add("DNS-кэш очищен");
 
-        onStep?.Invoke("4/5 Запускаю Умный оркестратор Nebula…");
+        onStep?.Invoke("5/6 Запускаю Умный оркестратор Nebula…");
         if (SystemToolsService.IsAdministrator())
         {
             Settings.LaunchMode = LaunchMode.SmartOrchestrator;
@@ -364,7 +406,7 @@ public sealed class AppStateController : IDisposable
             notes.Add("Обход DPI: запустите от админа");
         }
 
-        onStep?.Invoke("5/5 Проверяю YouTube, Discord, SoundCloud и Roblox…");
+        onStep?.Invoke("6/6 Проверяю YouTube, Discord, SoundCloud и Roblox…");
         await Task.Delay(700);
         var probes = await Probe.ProbeAllQuickTargetsAsync();
         int passed = probes.Count(p => p.Success);

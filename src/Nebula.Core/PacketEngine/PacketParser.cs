@@ -19,7 +19,9 @@ public enum L7PayloadKind : byte
     HttpResponse,
     QuicInitial,
     Stun,
-    DiscordDiscovery
+    DiscordDiscovery,
+    Dtls,
+    RtpOrRtcp
 }
 
 [Flags]
@@ -320,6 +322,19 @@ public static class PacketParser
             if (payload.Length == 74 && payload[0] == 0x00 && payload[1] == 0x01 && payload[2] == 0x00 && payload[3] == 70)
             {
                 return new L7InspectResult(L7PayloadKind.DiscordDiscovery, null, -1, 0);
+            }
+
+            // DTLS (WebRTC / Discord Voice & Go Live SRTP key exchange: ContentType 20..23, version 0xFE 0xFF/0xFD)
+            if (payload.Length >= 13 && payload[0] is >= 20 and <= 23 && payload[1] == 0xFE && payload[2] is 0xFF or 0xFD)
+            {
+                return new L7InspectResult(L7PayloadKind.Dtls, null, -1, 0);
+            }
+
+            // RTP / RTCP (WebRTC / Discord Screen Share media & PLI/NACK: version=2 -> top 2 bits 10)
+            if (payload.Length >= 12 && (payload[0] & 0xC0) == 0x80
+                && (payload[1] is >= 192 and <= 223 || (payload[1] & 0x7F) is >= 96 and <= 127))
+            {
+                return new L7InspectResult(L7PayloadKind.RtpOrRtcp, null, -1, 0);
             }
         }
 

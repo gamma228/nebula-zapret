@@ -104,10 +104,10 @@ public sealed class NebulaPacketSession : IDisposable
                 return (false, DescribeWinDivertError(err));
             }
 
-            // Расширяем буферы ядра WinDivert для нулевых потерь на 4K видео и играх
-            WinDivertNative.SetParam(_handle, WinDivertParam.QueueLength, 8192);
-            WinDivertNative.SetParam(_handle, WinDivertParam.QueueTime, 2000);
-            WinDivertNative.SetParam(_handle, WinDivertParam.QueueSize, 16 * 1024 * 1024);
+            // Расширяем буферы ядра WinDivert (32 МБ) для нулевых потерь на Discord Go Live 1080p60, 4K видео и играх
+            WinDivertNative.SetParam(_handle, WinDivertParam.QueueLength, 16384);
+            WinDivertNative.SetParam(_handle, WinDivertParam.QueueTime, 4000);
+            WinDivertNative.SetParam(_handle, WinDivertParam.QueueSize, 32 * 1024 * 1024);
 
             _stopRequested = false;
             _workerThread = new Thread(PacketLoop)
@@ -213,13 +213,14 @@ public sealed class NebulaPacketSession : IDisposable
             _adaptive.OnInboundTcp(key, in parsed, payload);
 
             // Если на этом потоке сработал TLS Record Split (+5 байт), откатываем Ack/SACK обратно для клиента
-            // (строго НЕ на SYN-ACK и только когда Ack уже подтверждает данные после ClientHello!)
+            // (строго НЕ на SYN-ACK и только для байтов после границы 2-й TLS-записи!)
             var flow = _adaptive.GetFlowOrNull(key);
             if (flow is { OutSeqDelta: not 0, ClientHelloDesynced: true }
                 && (parsed.TcpFlags & TcpFlags.Syn) == 0
                 && PacketDesyncTransforms.SeqAfter(parsed.TcpAck, flow.InitialClientHelloSeq))
             {
-                PacketDesyncTransforms.AdjustTcpSeqAckInPlace(packet, in parsed, flow.OutSeqDelta, isOutbound: false, flow.InitialClientHelloSeq);
+                PacketDesyncTransforms.AdjustTcpSeqAckInPlace(
+                    packet, in parsed, flow.OutSeqDelta, isOutbound: false, flow.InitialClientHelloSeq, flow.TlsRecord2Boundary);
                 addr.TcpChecksum = true;
                 addr.IpChecksum = !parsed.IsIPv6;
             }
@@ -262,6 +263,13 @@ public sealed class NebulaPacketSession : IDisposable
         if ((parsed.TcpFlags & (TcpFlags.Fin | TcpFlags.Rst)) != 0)
             flow.ClientClosed = true;
 
+        // Быстрый сквозной путь с нулевыми аллокациями для уже установленных потоков (без TLS Record Split и YouTube Clamp)
+        if (flow.FastPassthrough)
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
         // Если на этом потоке ранее был применён TLS Record Split (+5 байт), сдвигаем Seq всех последующих исходящих пакетов!
         if (flow.OutSeqDelta != 0
             && flow.ClientHelloDesynced
@@ -271,6 +279,8 @@ public sealed class NebulaPacketSession : IDisposable
             PacketDesyncTransforms.AdjustTcpSeqAckInPlace(packet, in parsed, flow.OutSeqDelta, isOutbound: true);
             addr.TcpChecksum = true;
             addr.IpChecksum = !parsed.IsIPv6;
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
         }
 
         // YouTube 4K Window Clamp: на первых ACK-пакетах потока googlevideo зажимаем TCP Window Size
@@ -339,6 +349,10 @@ public sealed class NebulaPacketSession : IDisposable
 
         if (!shouldDesync)
         {
+            // После завершения старта потока (без TLS Record Split и YouTube Window Clamp) включаем мгновенный FastPassthrough
+            if (flow.OutPacketCount >= 8 && flow.OutSeqDelta == 0 && !flow.IsYoutubeMedia)
+                flow.FastPassthrough = true;
+
             WinDivertNative.Send(handle, packet, ref addr, out _);
             return;
         }
@@ -380,10 +394,13 @@ public sealed class NebulaPacketSession : IDisposable
         // Если мы видели SYN-ACK от сервера — доверяем его флагу TCP Timestamps; иначе проверяем наличие опции в пакете
         bool serverConfirmedTs = flow.SawSynAck ? flow.ServerSawTimestamps : (parsed.TcpTimestampValOffset > 0);
         var desyncPackets = PacketDesyncTransforms.BuildTcpDesyncPackets(
-            packet, in parsed, in l7, recipe, out int seqDelta, flow.ServerTtl, serverConfirmedTs);
+            packet, in parsed, in l7, recipe, out int seqDelta, out int tlsRec2Boundary, flow.ServerTtl, serverConfirmedTs);
         flow.ClientHelloDesynced = true;
         if (seqDelta != 0 && flow.OutSeqDelta == 0)
+        {
             flow.OutSeqDelta = seqDelta;
+            flow.TlsRecord2Boundary = tlsRec2Boundary;
+        }
 
         if (desyncPackets.Count == 0)
         {
@@ -404,6 +421,14 @@ public sealed class NebulaPacketSession : IDisposable
         ref WinDivertAddress addr,
         NebulaAdaptiveController.FlowState flow)
     {
+        // Быстрый сквозной путь для уже установленных медиа/игровых UDP-потоков (Discord Go Live 1080p60, голос, игры):
+        // ноль аллокаций, ноль задержек и 100% защита видеопотока от фризов!
+        if (flow.FastPassthrough)
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
         if (parsed.PayloadLength < 8)
         {
             WinDivertNative.Send(handle, packet, ref addr, out _);
@@ -412,6 +437,16 @@ public sealed class NebulaPacketSession : IDisposable
 
         var payload = packet.Slice(parsed.PayloadOffset, parsed.PayloadLength);
         var l7 = PacketParser.InspectL7(L4Protocol.Udp, payload);
+
+        // КРИТИЧНО для стабильности демки и голоса Discord (WebRTC):
+        // DTLS-рукопожатие и RTP/RTCP видео/аудио пакеты НИКОГДА не трогаем мусорными фейками — пропускаем напрямую!
+        if (l7.Kind is L7PayloadKind.Dtls or L7PayloadKind.RtpOrRtcp)
+        {
+            if (l7.Kind == L7PayloadKind.RtpOrRtcp && flow.OutPacketCount >= 6)
+                flow.FastPassthrough = true;
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
 
         if (!string.IsNullOrWhiteSpace(l7.Hostname))
         {
@@ -425,15 +460,25 @@ public sealed class NebulaPacketSession : IDisposable
             }
         }
 
-        // 1. Discord Voice & STUN (UDP 19294-19344, 50000-50100)
-        if (_config.DedicatedDiscordVoice
-            && ((parsed.DstPort >= 19294 && parsed.DstPort <= 19344) || (parsed.DstPort >= 50000 && parsed.DstPort <= 50100))
-            && l7.Kind is L7PayloadKind.DiscordDiscovery or L7PayloadKind.Stun)
+        // 1. Discord Voice & Go Live Screen Share (UDP 19294-19344, 50000-65535):
+        // Мягкие 20-байтные STUN-приманки с безопасным TTL=3 только на IP Discovery / STUN (никогда не бьём по DTLS/SRTP!)
+        bool isDiscordRtcPort = (parsed.DstPort >= 19294 && parsed.DstPort <= 19344)
+            || parsed.DstPort >= 50000;
+        if (_config.DedicatedDiscordVoice && isDiscordRtcPort)
         {
-            var batch = PacketDesyncTransforms.BuildUdpDecoyPackets(packet, in parsed, isStunOrDiscord: true, repeats: 6);
-            SendDesyncBatch(handle, batch, ref addr, parsed.IsIPv6, isTcp: false);
-            Interlocked.Increment(ref _packetsDesynced);
-            Interlocked.Add(ref _fakePacketsInjected, batch.Count - 1);
+            if (l7.Kind is L7PayloadKind.DiscordDiscovery or L7PayloadKind.Stun)
+            {
+                var batch = PacketDesyncTransforms.BuildUdpDecoyPackets(packet, in parsed, isStunOrDiscord: true, repeats: 3, fakeTtl: 3);
+                SendDesyncBatch(handle, batch, ref addr, parsed.IsIPv6, isTcp: false);
+                Interlocked.Increment(ref _packetsDesynced);
+                Interlocked.Add(ref _fakePacketsInjected, batch.Count - 1);
+                return;
+            }
+
+            // Остальные пакеты на портах Discord RTC не отправляем в GameFilter UDP (защита демки от зависаний!)
+            if (flow.OutPacketCount >= 8)
+                flow.FastPassthrough = true;
+            WinDivertNative.Send(handle, packet, ref addr, out _);
             return;
         }
 
@@ -457,19 +502,22 @@ public sealed class NebulaPacketSession : IDisposable
             }
         }
 
-        // 3. GameFilter UDP (высокие порты 1024-65535 по IPSet, первые 4 пакета потока)
+        // 3. GameFilter UDP (игровые порты 1024-49999 по IPSet, первые 4 пакета потока; никогда не трогаем DTLS/RTP и Discord RTC)
         if (_config.GameFilterMode is GameFilterMode.All or GameFilterMode.Udp
             && flow.OutPacketCount <= 4
             && IsPortInRanges(parsed.DstPort, _config.GameUdpRanges)
             && !parsed.IsIPv6
             && _bypassIps.Contains(parsed.DstIpv4))
         {
-            var batch = PacketDesyncTransforms.BuildUdpDecoyPackets(packet, in parsed, isStunOrDiscord: false, repeats: 6);
+            var batch = PacketDesyncTransforms.BuildUdpDecoyPackets(packet, in parsed, isStunOrDiscord: false, repeats: 4, fakeTtl: 4);
             SendDesyncBatch(handle, batch, ref addr, parsed.IsIPv6, isTcp: false);
             Interlocked.Increment(ref _packetsDesynced);
             Interlocked.Add(ref _fakePacketsInjected, batch.Count - 1);
             return;
         }
+
+        if (parsed.DstPort != 443 && flow.OutPacketCount >= 6)
+            flow.FastPassthrough = true;
 
         WinDivertNative.Send(handle, packet, ref addr, out _);
     }
@@ -506,7 +554,7 @@ public sealed class NebulaPacketSession : IDisposable
         if (settings.Orchestrator.DedicatedDiscordProfiles)
         {
             udpOutTerms.Add("(udp.DstPort >= 19294 and udp.DstPort <= 19344)");
-            udpOutTerms.Add("(udp.DstPort >= 50000 and udp.DstPort <= 50100)");
+            udpOutTerms.Add("(udp.DstPort >= 50000 and udp.DstPort <= 65535)");
         }
         if (settings.GameFilterMode is GameFilterMode.All or GameFilterMode.Udp)
         {

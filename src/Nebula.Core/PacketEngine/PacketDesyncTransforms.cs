@@ -77,9 +77,21 @@ public static class PacketDesyncTransforms
         NativeDesyncRecipe recipe,
         out int seqDelta,
         byte? observedServerTtl = null,
+        bool serverConfirmedTimestamps = true) =>
+        BuildTcpDesyncPackets(originalPacket, in parsed, in l7, recipe, out seqDelta, out _, observedServerTtl, serverConfirmedTimestamps);
+
+    public static List<byte[]> BuildTcpDesyncPackets(
+        ReadOnlySpan<byte> originalPacket,
+        in ParsedIpPacket parsed,
+        in L7InspectResult l7,
+        NativeDesyncRecipe recipe,
+        out int seqDelta,
+        out int tlsRecord2Boundary,
+        byte? observedServerTtl = null,
         bool serverConfirmedTimestamps = true)
     {
         seqDelta = 0;
+        tlsRecord2Boundary = 0;
         var output = new List<byte[]>(16);
         if (!parsed.IsValid || parsed.Protocol != L4Protocol.Tcp || parsed.PayloadLength < 4)
             return output;
@@ -89,7 +101,6 @@ public static class PacketDesyncTransforms
         ParsedIpPacket workParsed = parsed;
         L7InspectResult workL7 = l7;
         ReadOnlySpan<byte> workPacket = originalPacket;
-        int tlsRecord2Boundary = 0;
 
         if (recipe.SplitTlsRecord
             && l7.Kind == L7PayloadKind.TlsClientHello
@@ -252,7 +263,8 @@ public static class PacketDesyncTransforms
         in ParsedIpPacket parsed,
         int delta,
         bool isOutbound,
-        uint clientHelloBaseSeq = 0)
+        uint clientHelloBaseSeq = 0,
+        int tlsRecord2Boundary = 0)
     {
         if (!parsed.IsValid || parsed.Protocol != L4Protocol.Tcp || delta == 0)
             return;
@@ -267,10 +279,16 @@ public static class PacketDesyncTransforms
             if ((parsed.TcpFlags & TcpFlags.Syn) != 0)
                 return;
 
+            // 5 лишних байт появляются только начиная со 2-й TLS-записи (clientHelloBaseSeq + tlsRecord2Boundary).
+            // Промежуточные частичные ACK за 1-ю запись (<= boundary) не сдвигаем, чтобы не откатывать окно назад!
+            uint shiftThreshold = clientHelloBaseSeq == 0
+                ? 0u
+                : unchecked(clientHelloBaseSeq + (uint)Math.Max(0, tlsRecord2Boundary));
+
             if ((parsed.TcpFlags & TcpFlags.Ack) != 0
-                && (clientHelloBaseSeq == 0 || SeqAfter(parsed.TcpAck, clientHelloBaseSeq)))
+                && (clientHelloBaseSeq == 0 || SeqAfter(parsed.TcpAck, shiftThreshold)))
             {
-                uint newAck = unchecked(parsed.TcpAck - (uint)delta);
+                uint newAck = TranslateInboundSeq(parsed.TcpAck, shiftThreshold, delta);
                 BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(parsed.L4Offset + 8, 4), newAck);
             }
 
@@ -292,10 +310,10 @@ public static class PacketDesyncTransforms
                     {
                         uint left = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(s, 4));
                         uint right = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(s + 4, 4));
-                        if (clientHelloBaseSeq == 0 || SeqAfter(left, clientHelloBaseSeq))
-                            BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(s, 4), unchecked(left - (uint)delta));
-                        if (clientHelloBaseSeq == 0 || SeqAfter(right, clientHelloBaseSeq))
-                            BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(s + 4, 4), unchecked(right - (uint)delta));
+                        if (clientHelloBaseSeq == 0 || SeqAfter(left, shiftThreshold))
+                            BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(s, 4), TranslateInboundSeq(left, shiftThreshold, delta));
+                        if (clientHelloBaseSeq == 0 || SeqAfter(right, shiftThreshold))
+                            BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(s + 4, 4), TranslateInboundSeq(right, shiftThreshold, delta));
                     }
                 }
 
@@ -304,6 +322,14 @@ public static class PacketDesyncTransforms
         }
 
         PacketParser.ComputeChecksums(packet[..parsed.TotalLength]);
+    }
+
+    private static uint TranslateInboundSeq(uint seq, uint shiftThreshold, int delta)
+    {
+        uint shifted = unchecked(seq - (uint)delta);
+        if (shiftThreshold != 0 && SeqAfter(shiftThreshold, shifted))
+            return shiftThreshold;
+        return shifted;
     }
 
     public static bool SeqAfter(uint a, uint b) => unchecked((int)(a - b)) > 0;
