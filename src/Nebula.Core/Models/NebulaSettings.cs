@@ -55,6 +55,7 @@ public enum QuicBypassMode
 {
     Standard,
     UpgradeV2,
+    BlockForceTcp,
     Disabled
 }
 
@@ -101,7 +102,9 @@ public sealed class OrchestratorSettings
         "hostfakesplit",
         "youtube-zero4",
         "badseq-no-ts",
-        "white-sni-max"
+        "white-sni-max",
+        "tlsrec3-md5-disorder",
+        "hybrid-ttl-md5-micro"
     ];
 }
 

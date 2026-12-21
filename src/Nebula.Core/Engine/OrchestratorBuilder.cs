@@ -182,6 +182,57 @@ public sealed class OrchestratorBuilder
                 ZeroIpId: true, QuicFakeRepeats: 5, QuicUpgradeV2: false, QuicPadUdp: true)),
 
         new(
+            "tlsrec3-md5-disorder",
+            "Резерв: 3× TLS Record Split + MD5Sig + Disorder",
+            "Резерв ТСПУ+",
+            "Запасной метод против нового stateful ТСПУ: разрезает ClientHello на 3 валидные TLS-записи (+10 Б) прямо внутри заголовка Handshake и SNI + TCP MD5Sig + Disorder.",
+            RequiresTcpTimestamps: false,
+            new NativeDesyncRecipe(
+                "tlsrec3-md5-disorder", "Резерв: 3× TLS Record Split + MD5Sig + Disorder", "Резерв ТСПУ+",
+                "3× TLS Record Split (+10 Б) + MD5Sig + Disorder.",
+                RequiresTcpTimestamps: false,
+                SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
+                FakeTlsSni: "www.sferum.ru", PoisonMode: FakePoisonMode.BadMd5Sig,
+                FakeRepeats: 6, FakeTtl: 4,
+                SplitMode: TcpSplitMode.Disorder, SplitAtPos1: false, SplitAtMidSld: true, SplitAtSldEdges: false,
+                ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true,
+                SplitTlsRecord: true, TlsRecordSplitCount: 3, RotateWhiteSni: true)),
+
+        new(
+            "hybrid-ttl-md5-micro",
+            "Резерв: Hybrid AutoTTL+MD5Sig + MicroDisorder",
+            "Резерв ТСПУ+",
+            "Двойное отравление (AutoTTL + TCP Option 19 MD5Sig) с ротацией 4 белых SNI + микро-нарезка SNI по 2-3 байта в обратном порядке (MicroDisorder).",
+            RequiresTcpTimestamps: false,
+            new NativeDesyncRecipe(
+                "hybrid-ttl-md5-micro", "Резерв: Hybrid AutoTTL+MD5Sig + MicroDisorder", "Резерв ТСПУ+",
+                "Hybrid AutoTTL+MD5Sig + 4× White SNI + MicroDisorder.",
+                RequiresTcpTimestamps: false,
+                SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
+                FakeTlsSni: "www.sferum.ru", PoisonMode: FakePoisonMode.HybridTtlMd5,
+                FakeRepeats: 8, FakeTtl: 4,
+                SplitMode: TcpSplitMode.MicroDisorder, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
+                ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true,
+                RotateWhiteSni: true)),
+
+        new(
+            "multisni-autottl-split",
+            "Резерв: Multi-SNI (4 РФ домена) + Zero4 + AutoTTL",
+            "Резерв ТСПУ+",
+            "Ротация 4 разных белых SNI (sferum, max, 5ka, google) в одной пачке фейков + Zero4 + AutoTTL + Disorder. Устойчив к блокировке отдельного белого SNI.",
+            RequiresTcpTimestamps: false,
+            new NativeDesyncRecipe(
+                "multisni-autottl-split", "Резерв: Multi-SNI (4 РФ домена) + Zero4 + AutoTTL", "Резерв ТСПУ+",
+                "4× Multi-SNI Rotation + Zero4 + AutoTTL + Disorder.",
+                RequiresTcpTimestamps: false,
+                SendFakeStun: false, SendFakeZero4: true, SendFakeTls: true,
+                FakeTlsSni: "www.sferum.ru", PoisonMode: FakePoisonMode.AutoTtl,
+                FakeRepeats: 8, FakeTtl: 4,
+                SplitMode: TcpSplitMode.Disorder, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
+                ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true,
+                RotateWhiteSni: true)),
+
+        new(
             "fakedsplit-aggressive",
             "Low-TTL Fake + Disorder",
             "Резервный",

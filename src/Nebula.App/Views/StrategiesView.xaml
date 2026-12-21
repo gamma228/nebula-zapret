@@ -18,7 +18,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="Пресеты и гибкий тюнинг" Style="{StaticResource PageTitleStyle}" />
-                <TextBlock Text="16 нативных пресетов Nebula Core v3, живой автоподбор и динамическая генерация Fake TLS 1.3 / QUIC" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                <TextBlock Text="19 нативных пресетов Nebula Core v3 (включая резерв ТСПУ+), живой автоподбор и генерация Fake TLS 1.3 / QUIC" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="AutoBenchBtn" Content="Автоподбор (Топ-8)" Style="{StaticResource PrimaryButton}" Click="OnBenchmarkClick" Margin="0,0,8,0" />

@@ -71,6 +71,7 @@ public sealed class NebulaAdaptiveController
         public string? RawHost;
         public bool IsYoutubeMedia;
         public bool FastPassthrough;
+        public bool DropQuicToForceTcp;
         public bool SawSynAck;
         public bool ServerSawTimestamps;
         public bool ClientClosed;

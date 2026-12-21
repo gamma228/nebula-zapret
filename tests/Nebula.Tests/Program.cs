@@ -241,7 +241,7 @@ internal static class Program
             var paths = new NebulaPaths(repoRoot, engineRoot);
             var catalog = new StrategyCatalog(paths);
             var all = catalog.LoadAll();
-            Assert(all.Count == 16, $"Expected 16 native presets, got {all.Count}");
+            Assert(all.Count == 19, $"Expected 19 native presets, got {all.Count}");
 
             var settings = new NebulaSettings { GameFilterMode = GameFilterMode.All, YoutubeWsMode = YoutubeWsMode.WsDisorder };
             foreach (var preset in all)
@@ -251,9 +251,66 @@ internal static class Program
                 Assert(compiled.SessionConfig.WinDivertFilter.Contains("!loopback"), $"Invalid WinDivert filter in {preset.Name}");
             }
 
-            var custom = StrategyCatalog.ParseCustomRecipeDsl("custom-1", "Test", "poison=lowttl split=disorder sni=max.ru ttl=3 repeats=8 zero4=true");
-            Assert(custom.PoisonMode == FakePoisonMode.LowTtl && custom.SplitMode == TcpSplitMode.Disorder
-                && custom.FakeTlsSni == "max.ru" && custom.FakeTtl == 3 && custom.FakeRepeats == 8 && custom.SendFakeZero4, "Custom DSL parse mismatch");
+            var custom = StrategyCatalog.ParseCustomRecipeDsl("custom-1", "Test", "poison=hybrid split=microdisorder sni=max.ru ttl=3 repeats=8 tlsrec=3 multisni=1 zero4=true");
+            Assert(custom.PoisonMode == FakePoisonMode.HybridTtlMd5 && custom.SplitMode == TcpSplitMode.MicroDisorder
+                && custom.FakeTlsSni == "max.ru" && custom.FakeTtl == 3 && custom.FakeRepeats == 8
+                && custom.SplitTlsRecord && custom.TlsRecordSplitCount == 3 && custom.RotateWhiteSni && custom.SendFakeZero4, "Custom DSL parse mismatch");
+        });
+
+        Run("Reserve anti-TSPU+ engine (3x TLS Record Split, Hybrid AutoTTL+MD5Sig, MicroDisorder, Multi-SNI & HTTP hOsT) works cleanly", () =>
+        {
+            var clientHello = SyntheticPackets.BuildFakeTlsClientHello("cdn.discordapp.com", 520);
+            var rawPkt = BuildIpv4TcpPacketWithTimestamp(0xC0A8010Au, 0xA29F80E9u, 54321, 443, seq: 200000, ack: 300000, tsVal: 900000, payload: clientHello);
+            var parsed = PacketParser.Parse(rawPkt);
+            var l7 = PacketParser.InspectL7(L4Protocol.Tcp, rawPkt.AsSpan(parsed.PayloadOffset, parsed.PayloadLength));
+
+            // 1. 3x TLS Record Split (+10B) + MD5Sig + Multi-SNI rotation
+            var rec3 = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "tlsrec3-md5-disorder").NativeRecipe;
+            var rec3Out = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, rec3, out int delta3, out int firstBoundary, observedServerTtl: 56);
+            Assert(delta3 == 10 && firstBoundary == 7, $"Expected 3x TLS Record Split delta=+10 boundary=7, got delta={delta3}, boundary={firstBoundary}");
+
+            // Byte-for-byte reassembly of 3 TLS records must match original handshake body!
+            Assert(PacketDesyncTransforms.TrySplitTlsRecordMulti(clientHello, l7.HostOffsetInPayload, l7.HostLength, 3, out var threeRecs, out var bounds) && bounds.Length == 2,
+                "3x TLS Record Split failed");
+            int len1 = BinaryPrimitives.ReadUInt16BigEndian(threeRecs.AsSpan(3, 2));
+            int len2 = BinaryPrimitives.ReadUInt16BigEndian(threeRecs.AsSpan(bounds[0] + 3, 2));
+            int len3 = BinaryPrimitives.ReadUInt16BigEndian(threeRecs.AsSpan(bounds[1] + 3, 2));
+            var reassembled3 = threeRecs.AsSpan(5, len1).ToArray()
+                .Concat(threeRecs.AsSpan(bounds[0] + 5, len2).ToArray())
+                .Concat(threeRecs.AsSpan(bounds[1] + 5, len3).ToArray()).ToArray();
+            Assert(reassembled3.AsSpan().SequenceEqual(clientHello.AsSpan(5)), "3x TLS Record Split reassembled body mismatch");
+
+            // Multi-SNI rotation: fake[0] and fake[1] must carry different white SNIs!
+            var f0Parsed = PacketParser.Parse(rec3Out[0]);
+            var f1Parsed = PacketParser.Parse(rec3Out[1]);
+            bool ok0 = PacketParser.TryExtractTlsSni(rec3Out[0].AsSpan(f0Parsed.PayloadOffset, f0Parsed.PayloadLength), out var sni0, out _, out _);
+            bool ok1 = PacketParser.TryExtractTlsSni(rec3Out[1].AsSpan(f1Parsed.PayloadOffset, f1Parsed.PayloadLength), out var sni1, out _, out _);
+            Assert(ok0 && ok1 && sni0 != sni1, $"Multi-SNI rotation should alternate domains, got {sni0} and {sni1}");
+
+            // 2. Hybrid AutoTTL + MD5Sig + MicroDisorder
+            var hyb = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "hybrid-ttl-md5-micro").NativeRecipe;
+            var hybOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, hyb, observedServerTtl: 55);
+            var hybFake = PacketParser.Parse(hybOut[0]);
+            Assert(hybFake.L4HeaderLength == parsed.L4HeaderLength + 20 && hybFake.Ttl == PacketDesyncTransforms.ComputeAutoTtl(55),
+                $"Hybrid fake must have BOTH MD5Sig (+20B) and AutoTTL, got hdr={hybFake.L4HeaderLength}, ttl={hybFake.Ttl}");
+            // Real segments at tail must be >= 4 micro-segments in descending Seq order
+            int realSegCount = hybOut.Count - hyb.FakeRepeats;
+            Assert(realSegCount >= 4, $"MicroDisorder expected >=4 segments, got {realSegCount}");
+            Assert(PacketParser.Parse(hybOut[^realSegCount]).TcpSeq > PacketParser.Parse(hybOut[^1]).TcpSeq, "MicroDisorder must emit segments in reverse order");
+
+            // 3. HTTP hOsT: mixed-case obfuscation
+            var httpBytes = System.Text.Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n");
+            var httpRaw = BuildIpv4TcpPacketWithTimestamp(0xC0A8010Au, 0x5DB8D822u, 54322, 80, 1000, 2000, 900000, httpBytes);
+            var httpParsed = PacketParser.Parse(httpRaw);
+            var httpL7 = PacketParser.InspectL7(L4Protocol.Tcp, httpRaw.AsSpan(httpParsed.PayloadOffset, httpParsed.PayloadLength));
+            var plainDisorder = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "alt11-sferum").NativeRecipe with { SendFakeTls = false, SplitMode = TcpSplitMode.MultiSplit };
+            var httpOut = PacketDesyncTransforms.BuildTcpDesyncPackets(httpRaw, in httpParsed, in httpL7, plainDisorder);
+            var joinedHttp = string.Concat(httpOut.Select(p =>
+            {
+                var pp = PacketParser.Parse(p);
+                return System.Text.Encoding.ASCII.GetString(p, pp.PayloadOffset, pp.PayloadLength);
+            }));
+            Assert(joinedHttp.Contains("hOsT: example.com", StringComparison.Ordinal), "HTTP Host header mixed-case obfuscation missing");
         });
 
         Run("OrchestratorBuilder builds native WinDivert session & zero third-party winws2/Lua/bat files remain", () =>
@@ -262,7 +319,7 @@ internal static class Program
             var settings = new NebulaSettings();
             var compiled = new OrchestratorBuilder(paths).Build(settings);
             Assert(compiled.SessionConfig.AdaptiveOrchestratorEnabled, "Orchestrator must be adaptive");
-            Assert(compiled.SessionConfig.Recipes.Count == 7, $"Expected 7 default recipes, got {compiled.SessionConfig.Recipes.Count}");
+            Assert(compiled.SessionConfig.Recipes.Count == 9, $"Expected 9 default recipes, got {compiled.SessionConfig.Recipes.Count}");
             Assert(compiled.SessionConfig.WinDivertFilter.Contains("inbound and tcp"), "Orchestrator filter must capture inbound TCP for RST/redirect detection");
 
             // Verify zero legacy winws2/cygwin/Lua/bat bloat remains

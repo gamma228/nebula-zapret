@@ -54,7 +54,8 @@ public partial class StrategiesView : System.Windows.Controls.UserControl
         {
             new EnumOption<QuicBypassMode>(QuicBypassMode.UpgradeV2, "QUIC v2 Upgrade"),
             new EnumOption<QuicBypassMode>(QuicBypassMode.Standard, "Обычный QUIC"),
-            new EnumOption<QuicBypassMode>(QuicBypassMode.Disabled, "Отключить QUIC")
+            new EnumOption<QuicBypassMode>(QuicBypassMode.BlockForceTcp, "Блок QUIC → быстрый TCP"),
+            new EnumOption<QuicBypassMode>(QuicBypassMode.Disabled, "Не трогать QUIC")
         };
         _suppressTuning = false;
     }

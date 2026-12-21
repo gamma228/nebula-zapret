@@ -238,6 +238,7 @@ public sealed class StrategyCatalog
                         "autottl" => r with { PoisonMode = FakePoisonMode.AutoTtl, RequiresTcpTimestamps = false },
                         "badsum" or "badchecksum" => r with { PoisonMode = FakePoisonMode.BadChecksum, RequiresTcpTimestamps = false },
                         "md5" or "md5sig" or "badmd5sig" => r with { PoisonMode = FakePoisonMode.BadMd5Sig, RequiresTcpTimestamps = false },
+                        "hybrid" or "hybridttlmd5" => r with { PoisonMode = FakePoisonMode.HybridTtlMd5, RequiresTcpTimestamps = false },
                         _ => r
                     };
                     break;
@@ -250,6 +251,7 @@ public sealed class StrategyCatalog
                         "disorder" => r with { SplitMode = TcpSplitMode.Disorder },
                         "seqovl" or "seqoverlap" => r with { SplitMode = TcpSplitMode.SeqOverlap },
                         "hostfakesplit" or "hostfake" => r with { SplitMode = TcpSplitMode.HostFakeSplit },
+                        "micro" or "microdisorder" => r with { SplitMode = TcpSplitMode.MicroDisorder },
                         _ => r
                     };
                     break;
@@ -277,7 +279,14 @@ public sealed class StrategyCatalog
                     break;
 
                 case "tlsrec":
-                    r = r with { SplitTlsRecord = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1" };
+                    if (int.TryParse(val, out int recCount) && recCount >= 2)
+                        r = r with { SplitTlsRecord = true, TlsRecordSplitCount = Math.Clamp(recCount, 2, 4) };
+                    else
+                        r = r with { SplitTlsRecord = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1", TlsRecordSplitCount = 2 };
+                    break;
+
+                case "multisni":
+                    r = r with { RotateWhiteSni = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1" };
                     break;
 
                 case "seqovl":
@@ -305,12 +314,12 @@ public sealed class StrategyCatalog
             {
                 Id = "nebula-smart-circular",
                 Name = "Nebula Auto-Pilot (Умный оркестратор)",
-                Description = "Самообучающееся кольцо из 7 нативных рецептов на C# (SeqOverlap, TLS Record Split, TCP MD5Sig, AutoTTL) + 42 CDN-семейства + быстрый RST.",
+                Description = "Самообучающееся кольцо из 9 нативных рецептов на C# (включая 3× TLS Split, Hybrid AutoTTL+MD5Sig и MicroDisorder) + Global Winner Memory + 42 CDN-семейства.",
                 Category = "Умные",
-                RawArguments = "adaptive=true recipes=alt11-sferum,google-disorder,md5sig-sferum,hostfakesplit,youtube-zero4,badseq-no-ts,white-sni-max",
+                RawArguments = "adaptive=true recipes=alt11-sferum,google-disorder,md5sig-sferum,hostfakesplit,youtube-zero4,badseq-no-ts,white-sni-max,tlsrec3-md5-disorder,hybrid-ttl-md5-micro",
                 IsRecommended = true, IsSmartOrchestrator = true, UsesTcpTimestamps = true, SortOrder = 1
             },
-            [r["alt11-sferum"], r["google-disorder"], r["md5sig-sferum"], r["hostfakesplit"], r["youtube-zero4"], r["badseq-no-ts"], r["white-sni-max"]]),
+            [r["alt11-sferum"], r["google-disorder"], r["md5sig-sferum"], r["hostfakesplit"], r["youtube-zero4"], r["badseq-no-ts"], r["white-sni-max"], r["tlsrec3-md5-disorder"], r["hybrid-ttl-md5-micro"]]),
 
             // 2. Auto-Pilot Lite
             new(new StrategyInfo
@@ -487,10 +496,46 @@ public sealed class StrategyCatalog
                 Name = "Low-TTL 3 (Короткий хоп / 4G-5G)",
                 Description = "Очень короткий TTL=3 для мобильных операторов, где ТСПУ стоит в 1–2 хопах от абонента.",
                 Category = "Альтернативные",
-                RawArguments = "poison=lowttl split=seqoverlap sni=max.ru repeats=6 ttl=3",
+                RawArguments = "poison=lowttl split=disorder sni=max.ru repeats=6 ttl=3",
                 IsRecommended = false, UsesTcpTimestamps = false, SortOrder = 16
             },
-            [r["white-sni-max"] with { Id = "nebula-lowttl-3-mobile", PoisonMode = FakePoisonMode.LowTtl, FakeTtl = 3, FakeRepeats = 6 }])
+            [r["white-sni-max"] with { Id = "nebula-lowttl-3-mobile", PoisonMode = FakePoisonMode.LowTtl, FakeTtl = 3, FakeRepeats = 6 }]),
+
+            // 17. Reserve: 3x TLS Record Split + MD5Sig + Disorder
+            new(new StrategyInfo
+            {
+                Id = "nebula-reserve-tlsrec3",
+                Name = "Резерв: 3× TLS Record Split + MD5Sig",
+                Description = "Запасной бронебойный профиль против усиленного stateful ТСПУ: режет ClientHello на 3 валидные TLS-записи (+10 Б) + TCP MD5Sig + ротация 4 белых SNI + Disorder.",
+                Category = "Резерв ТСПУ+",
+                RawArguments = "poison=md5sig split=disorder tlsrec=3 multisni=1 repeats=6",
+                IsRecommended = true, UsesTcpTimestamps = false, SortOrder = 17
+            },
+            [r["tlsrec3-md5-disorder"]]),
+
+            // 18. Reserve: Hybrid AutoTTL + MD5Sig + MicroDisorder
+            new(new StrategyInfo
+            {
+                Id = "nebula-reserve-hybrid-micro",
+                Name = "Резерв: Hybrid AutoTTL+MD5Sig + MicroDisorder",
+                Description = "Двойное отравление (AutoTTL + MD5Sig) + нарезка SNI на 2-3 байтные микро-сегменты в обратном порядке. Выживает даже если провайдер режет Timestamps и TCP-опции.",
+                Category = "Резерв ТСПУ+",
+                RawArguments = "poison=hybrid split=microdisorder multisni=1 repeats=8",
+                IsRecommended = true, UsesTcpTimestamps = false, SortOrder = 18
+            },
+            [r["hybrid-ttl-md5-micro"]]),
+
+            // 19. Reserve: Multi-SNI 4x White Rotation + Zero4 + AutoTTL
+            new(new StrategyInfo
+            {
+                Id = "nebula-reserve-multisni",
+                Name = "Резерв: Multi-SNI (4 РФ домена) + Zero4 + AutoTTL",
+                Description = "Запасной профиль на случай блокировки одного белого SNI: чередует sferum.ru, max.ru, 5ka.ru и google.com в одной пачке + Zero4 + AutoTTL + Disorder.",
+                Category = "Резерв ТСПУ+",
+                RawArguments = "poison=autottl split=disorder multisni=1 zero4=true repeats=8",
+                IsRecommended = false, UsesTcpTimestamps = false, SortOrder = 19
+            },
+            [r["multisni-autottl-split"]])
         ];
     }
 }

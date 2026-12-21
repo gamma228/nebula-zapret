@@ -421,6 +421,10 @@ public sealed class NebulaPacketSession : IDisposable
         ref WinDivertAddress addr,
         NebulaAdaptiveController.FlowState flow)
     {
+        // Если поток QUIC был заблокирован режимом BlockForceTcp — мгновенно отбрасываем повторные UDP:443 пакеты
+        if (flow.DropQuicToForceTcp)
+            return;
+
         // Быстрый сквозной путь для уже установленных медиа/игровых UDP-потоков (Discord Go Live 1080p60, голос, игры):
         // ноль аллокаций, ноль задержек и 100% защита видеопотока от фризов!
         if (flow.FastPassthrough)
@@ -491,6 +495,15 @@ public sealed class NebulaPacketSession : IDisposable
 
             if (domainMatch || ipMatch)
             {
+                // Резервный режим «Блокировать QUIC → мгновенный TCP»: не пускаем QUIC Initial, чтобы браузер
+                // мгновенно переключился на TCP:443 с нашим TLS-обходом без 5-секундных зависаний при блокировке UDP:443!
+                if (_config.QuicMode == QuicBypassMode.BlockForceTcp)
+                {
+                    flow.DropQuicToForceTcp = true;
+                    Interlocked.Increment(ref _packetsDesynced);
+                    return;
+                }
+
                 var hostKey = _adaptive.NormalizeHostKey(l7.Hostname ?? flow.RawHost, parsed.DstIpv4);
                 var (recipe, _) = _adaptive.SelectRecipe(hostKey);
                 var batch = PacketDesyncTransforms.BuildQuicDesyncPackets(packet, in parsed, recipe);
