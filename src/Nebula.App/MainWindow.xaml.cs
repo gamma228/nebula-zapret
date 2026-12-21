@@ -131,7 +131,7 @@ public partial class MainWindow : Window
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         _controller.Engine.Log(LogLevel.Info, "Nebula",
-            $"Nebula v2.3 готова. Пресетов: {_controller.Strategies.Count} · Умный оркестратор Nebula · Telegram WS Proxy · Nebula Sentinel.");
+            $"Nebula v{UpdateService.GetCurrentVersionString()} готова. Пресетов: {_controller.Strategies.Count} · Умный оркестратор · Telegram WS Proxy · Радар доменов · Автообновление.");
 
         if (!string.IsNullOrEmpty(_screenshotPath))
         {
@@ -147,6 +147,14 @@ public partial class MainWindow : Window
 
         if (_controller.Settings.TelegramProxy.AutoStartWithApp)
             await _controller.StartTgProxyAsync();
+
+        // Фоновая тихая проверка обновлений на GitHub
+        _ = Task.Run(async () =>
+        {
+            var (ok, rel, _) = await _controller.Updater.CheckForUpdateAsync();
+            if (ok && rel is { IsNewerThanCurrent: true })
+                _controller.NotifyToast($"Доступна новая версия Nebula {rel.TagName} — обновите в разделе Настройки.");
+        });
     }
 
     private void CaptureWindowScreenshot(string outputPath)

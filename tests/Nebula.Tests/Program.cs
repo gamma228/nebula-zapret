@@ -463,6 +463,79 @@ internal static class Program
                 Assert(listGeneral.Contains(requiredDomain, StringComparison.OrdinalIgnoreCase), $"Missing {requiredDomain} in list-general.txt");
         });
 
+        Run("QrCodeEncoder produces valid ISO 18004 matrix with finder patterns for tg://proxy LAN link", () =>
+        {
+            var link = "tg://proxy?server=192.168.1.42&port=1443&secret=dd0123456789abcdef0123456789abcdef";
+            var m = QrCodeEncoder.Encode(link);
+            int size = m.GetLength(0);
+            Assert(size == m.GetLength(1) && size >= 33 && (size - 17) % 4 == 0, $"Invalid QR size: {size}");
+            // Verify top-left, top-right, bottom-left 7x7 finder corners & center dark modules
+            Assert(m[0, 0] && m[6, 0] && m[0, 6] && m[3, 3] && !m[1, 1], "Top-left finder pattern mismatch");
+            Assert(m[size - 1, 0] && m[size - 7, 0] && m[size - 4, 3], "Top-right finder pattern mismatch");
+            Assert(m[0, size - 1] && m[0, size - 7] && m[3, size - 4], "Bottom-left finder pattern mismatch");
+            Assert(m[8, size - 8], "Fixed dark module missing");
+        });
+
+        Run("UpdateService parses GitHub release JSON, compares SemVer, and extracts SHA-256 digest", () =>
+        {
+            const string sampleJson = """
+            {
+              "tag_name": "v2.5.0",
+              "html_url": "https://github.com/gamma228/nebula-zapret/releases/tag/v2.5.0",
+              "body": "Release notes",
+              "assets": [
+                {
+                  "name": "Nebula-2.5.0-win-x64.zip",
+                  "size": 72500000,
+                  "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "browser_download_url": "https://github.com/gamma228/nebula-zapret/releases/download/v2.5.0/Nebula-2.5.0-win-x64.zip"
+                }
+              ]
+            }
+            """;
+            var rel = UpdateService.ParseReleaseJson(sampleJson, new Version(2, 4, 0));
+            Assert(rel is not null && rel.IsNewerThanCurrent && rel.Version == new Version(2, 5, 0), "Newer release check failed");
+            Assert(rel!.ExpectedSha256 == new string('a', 64), "SHA-256 digest extraction failed");
+
+            var same = UpdateService.ParseReleaseJson(sampleJson, new Version(2, 5, 0));
+            Assert(same is not null && !same.IsNewerThanCurrent, "Same version should not be flagged newer");
+        });
+
+        Run("DomainSnifferService extracts SNI from winws2 logs & parses RU/EN ipconfig /displaydns", () =>
+        {
+            var fromLog = DomainSnifferService.ExtractDomainsFromLogLine("[NEBULA-ORCH] ROTATE host=tr.rbxcdn.com from=1 to=2 hostname=cf-hls-media.sndcdn.com");
+            Assert(fromLog.Contains("tr.rbxcdn.com") && fromLog.Contains("cf-hls-media.sndcdn.com"), "Log SNI extraction failed");
+
+            const string dnsSample = """
+                Имя записи. . . . . . . . . . . . : a-v2.sndcdn.com
+                Record Name . . . . . . . . . . . : assetdelivery.roblox.com
+                Record Name . . . . . . . . . . . : telemetry.microsoft.com
+                """;
+            var parsed = DomainSnifferService.ParseDisplayDnsOutput(dnsSample);
+            Assert(parsed.Contains("a-v2.sndcdn.com") && parsed.Contains("assetdelivery.roblox.com"), "DNS cache parsing failed");
+            Assert(!parsed.Contains("telemetry.microsoft.com"), "Noise domain should be filtered out");
+        });
+
+        Run("ProfileShareCodec roundtrips NEBULA1 share code without leaking personal Telegram Secret", () =>
+        {
+            var orig = new NebulaSettings
+            {
+                LaunchMode = LaunchMode.Preset,
+                SelectedStrategyId = "general-alt11",
+                GameFilterMode = GameFilterMode.Udp,
+                YoutubeWsMode = YoutubeWsMode.WsDisorder2,
+                TelegramProxy = new TelegramProxySettings { Secret = "deadbeefdeadbeefdeadbeefdeadbeef" }
+            };
+
+            var code = ProfileShareCodec.Encode(orig, "example-game.net\nsndcdn.com");
+            Assert(code.StartsWith("NEBULA1:"), "Share code prefix mismatch");
+            Assert(!code.Contains("deadbeef", StringComparison.OrdinalIgnoreCase), "Telegram secret must never appear in share code");
+
+            Assert(ProfileShareCodec.TryDecode(code, out var decoded, out var err) && decoded is not null, $"Decode failed: {err}");
+            Assert(decoded!.SelectedStrategyId == "general-alt11" && decoded.GameFilterMode == GameFilterMode.Udp && decoded.YoutubeWsMode == YoutubeWsMode.WsDisorder2, "Decoded fields mismatch");
+            Assert(decoded.CustomBypassDomains.Contains("example-game.net"), "Decoded custom domains missing");
+        });
+
         Console.WriteLine();
         Console.WriteLine($"TOTAL: {_passed + _failed} | PASSED: {_passed} | FAILED: {_failed}");
         return _failed == 0 ? 0 : 1;

@@ -15,6 +15,7 @@
                     <TextBlock Text="Умный обход блокировок на движке Zapret 2 и встроенный Telegram WS Proxy" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="AutoFixBtn" Content="Настроить за 1 клик" Style="{StaticResource PrimaryButton}" Padding="13,7" Margin="0,0,8,0" Click="OnAutoFixWizardClick" />
                     <Button Content="Настроить DNS" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnOpenDnsClick" />
                     <Button Content="Автоподбор пресета" Style="{StaticResource SecondaryButton}" Click="OnOpenAutoPickerClick" />
                 </StackPanel>

@@ -1,9 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Nebula.Core.Models;
+using Nebula.Core.SystemTools;
 using Nebula.Core.Telegram;
 
 namespace Nebula.App.Views;
@@ -13,6 +15,7 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
     private readonly AppStateController _controller;
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<int, (Ellipse Dot, TextBlock BestText, TextBlock DetailText)> _dcCards = new();
+    private string _lastQrLink = string.Empty;
     private bool _probingDcs;
 
     public TelegramProxyView(AppStateController controller)
@@ -124,9 +127,71 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
         CfCustomDomainsBox.Text = cfg.CfProxyCustomDomains;
         CfWorkerDomainsBox.Text = cfg.CfWorkerDomains;
         ProxyLinkBox.Text = _controller.GetTgProxyLink();
+        UpdateQrCode(ProxyLinkBox.Text, cfg.AllowLanAccess);
 
         var host = cfg.AllowLanAccess ? MtProtoProtocol.ResolveLinkHost("0.0.0.0") : "127.0.0.1";
         AddressBadgeText.Text = $"{host}:{cfg.Port}";
+    }
+
+    private void UpdateQrCode(string link, bool isLanMode)
+    {
+        TgQrCaptionText.Text = isLanMode ? "QR · Wi-Fi (LAN)" : "QR · Локальный";
+        TgQrHintText.Text = isLanMode
+            ? "Отсканируйте телефоном в вашей Wi-Fi сети"
+            : "Для телефона включите режим Wi-Fi (LAN) ниже";
+
+        if (string.Equals(_lastQrLink, link, StringComparison.Ordinal))
+            return;
+
+        try
+        {
+            var matrix = QrCodeEncoder.Encode(link);
+            TgQrImage.Source = RenderQrBitmap(matrix, pixelsPerModule: 4, quietZone: 2);
+            _lastQrLink = link;
+        }
+        catch
+        {
+            // Игнорируем ошибку отрисовки QR при некорректной строке
+        }
+    }
+
+    private static BitmapSource RenderQrBitmap(bool[,] matrix, int pixelsPerModule, int quietZone)
+    {
+        int n = matrix.GetLength(0);
+        int totalModules = n + quietZone * 2;
+        int imgSize = totalModules * pixelsPerModule;
+        var pixels = new byte[imgSize * imgSize * 4];
+
+        // Заливаем белым
+        Array.Fill(pixels, (byte)255);
+
+        for (int my = 0; my < n; my++)
+        {
+            for (int mx = 0; mx < n; mx++)
+            {
+                if (!matrix[mx, my])
+                    continue;
+
+                int startX = (mx + quietZone) * pixelsPerModule;
+                int startY = (my + quietZone) * pixelsPerModule;
+                for (int dy = 0; dy < pixelsPerModule; dy++)
+                {
+                    int rowOffset = (startY + dy) * imgSize * 4;
+                    for (int dx = 0; dx < pixelsPerModule; dx++)
+                    {
+                        int idx = rowOffset + (startX + dx) * 4;
+                        pixels[idx] = 20;     // B
+                        pixels[idx + 1] = 14; // G
+                        pixels[idx + 2] = 11; // R (#0B0E14)
+                        pixels[idx + 3] = 255;
+                    }
+                }
+            }
+        }
+
+        var bmp = BitmapSource.Create(imgSize, imgSize, 96, 96, PixelFormats.Bgra32, null, pixels, imgSize * 4);
+        bmp.Freeze();
+        return bmp;
     }
 
     private void ApplyStatus(TgProxyStatusSnapshot st)
@@ -152,6 +217,7 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
                 RouteSummaryText.Text = $"Последний маршрут: {st.LastRouteSummary}";
                 AddressBadgeText.Text = $"{MtProtoProtocol.ResolveLinkHost(st.ListenHost)}:{st.ListenPort}";
                 ProxyLinkBox.Text = st.ProxyLink;
+                UpdateQrCode(st.ProxyLink, _controller.Settings.TelegramProxy.AllowLanAccess);
                 break;
 
             case TgProxyState.Starting:
@@ -293,10 +359,15 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
         _controller.SaveSettings();
         SyncSettingsToUi();
 
+        if (SystemToolsService.IsAdministrator())
+            await SystemToolsService.EnsureTelegramFirewallRuleAsync(cfg.Port, cfg.AllowLanAccess);
+
         if (_controller.TgProxy.CurrentStatus.State == TgProxyState.Running)
             await _controller.RestartTgProxyIfRunningAsync();
         else
-            _controller.NotifyToast("Настройки Telegram WS Proxy сохранены.");
+            _controller.NotifyToast(cfg.AllowLanAccess
+                ? $"Настройки сохранены, порт {cfg.Port} открыт в Firewall для Wi-Fi."
+                : "Настройки Telegram WS Proxy сохранены.");
     }
 
     private async void OnProbeDcsClick(object sender, RoutedEventArgs e)

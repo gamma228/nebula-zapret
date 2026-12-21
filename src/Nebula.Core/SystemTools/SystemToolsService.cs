@@ -474,6 +474,41 @@ public static class SystemToolsService
         return false;
     }
 
+    /// <summary>Сбрасывает системный DNS-кэш Windows (ipconfig /flushdns).</summary>
+    public static async Task<(bool Ok, string Message)> FlushDnsCacheAsync(CancellationToken ct = default)
+    {
+        var res = await RunProcessAsync("ipconfig.exe", ["/flushdns"], ct).ConfigureAwait(false);
+        return res.ExitCode == 0
+            ? (true, "Системный кэш DNS Windows очищен.")
+            : (false, $"Не удалось очистить DNS-кэш: {FirstLine(res.Output)}");
+    }
+
+    /// <summary>Добавляет или удаляет входящее правило Windows Firewall для LAN-режима Telegram WS Proxy.</summary>
+    public static async Task<(bool Ok, string Message)> EnsureTelegramFirewallRuleAsync(int port, bool enable, CancellationToken ct = default)
+    {
+        const string ruleName = "Nebula Telegram WS Proxy (LAN)";
+        if (!IsAdministrator())
+            return (false, "Для настройки Windows Firewall нужны права администратора.");
+
+        await RunProcessAsync("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={ruleName}"], ct).ConfigureAwait(false);
+        if (!enable)
+            return (true, "Правило Windows Firewall для LAN-прокси удалено.");
+
+        var res = await RunProcessAsync("netsh.exe", [
+            "advfirewall", "firewall", "add", "rule",
+            $"name={ruleName}",
+            "dir=in",
+            "action=allow",
+            "protocol=TCP",
+            $"localport={port}",
+            "profile=private,domain"
+        ], ct).ConfigureAwait(false);
+
+        return res.ExitCode == 0
+            ? (true, $"Открыт локальный порт TCP {port} в Windows Firewall (частная сеть).")
+            : (false, $"Не удалось добавить правило Firewall: {FirstLine(res.Output)}");
+    }
+
     internal static async Task<(int ExitCode, string Output)> RunProcessAsync(string fileName, IReadOnlyList<string> args, CancellationToken ct = default)
     {
         var psi = new ProcessStartInfo

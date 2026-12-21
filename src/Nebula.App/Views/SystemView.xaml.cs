@@ -12,12 +12,15 @@ namespace Nebula.App.Views;
 public partial class SystemView : System.Windows.Controls.UserControl
 {
     private readonly AppStateController _controller;
+    private UpdateReleaseInfo? _latestRelease;
     private bool _suppress;
 
     public SystemView(AppStateController controller)
     {
         InitializeComponent();
         _controller = controller;
+        UpdateTitleText.Text = $"Обновление Nebula (текущая v{UpdateService.GetCurrentVersionString()})";
+        AboutTitleText.Text = $"О программе Nebula v{UpdateService.GetCurrentVersionString()}";
         SyncControls();
         Loaded += async (_, _) => await RefreshDefenderStatusAsync();
     }
@@ -33,6 +36,83 @@ public partial class SystemView : System.Windows.Controls.UserControl
         ThemeCombo.SelectedIndex = _controller.Settings.Theme == NebulaTheme.Graphite ? 1 : 0;
         GamePortsBox.Text = _controller.Settings.GameFilterTcpPorts;
         _suppress = false;
+    }
+
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.Content = "Проверяю…";
+        try
+        {
+            var (ok, release, msg) = await _controller.Updater.CheckForUpdateAsync();
+            _latestRelease = release;
+            UpdateStatusText.Text = msg;
+            InstallUpdateBtn.Visibility = ok && release is { IsNewerThanCurrent: true }
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            _controller.NotifyToast(msg, !ok);
+        }
+        finally
+        {
+            CheckUpdateBtn.Content = "Проверить обновления";
+            CheckUpdateBtn.IsEnabled = true;
+        }
+    }
+
+    private async void OnInstallUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (_latestRelease is null)
+            return;
+
+        InstallUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.IsEnabled = false;
+        try
+        {
+            await _controller.TgProxy.StopAsync();
+            await _controller.Engine.StopAsync();
+
+            var (ok, msg) = await _controller.Updater.DownloadAndApplyUpdateAsync(
+                _latestRelease,
+                _controller.Paths,
+                step => Dispatcher.Invoke(() => UpdateStatusText.Text = step));
+
+            UpdateStatusText.Text = msg;
+            _controller.NotifyToast(msg, !ok);
+
+            if (ok)
+            {
+                await Task.Delay(500);
+                System.Windows.Application.Current.Shutdown(0);
+            }
+        }
+        finally
+        {
+            InstallUpdateBtn.IsEnabled = true;
+            CheckUpdateBtn.IsEnabled = true;
+        }
+    }
+
+    private void OnCopyShareCodeClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var code = ProfileShareCodec.Encode(_controller.Settings, _controller.Lists.ReadCustomBypassDomains());
+            ShareCodeBox.Text = code;
+            System.Windows.Clipboard.SetText(code);
+            _controller.NotifyToast("Код профиля NEBULA1 скопирован в буфер обмена.");
+        }
+        catch (Exception ex)
+        {
+            _controller.NotifyToast($"Ошибка создания кода: {ex.Message}", isError: true);
+        }
+    }
+
+    private async void OnApplyShareCodeClick(object sender, RoutedEventArgs e)
+    {
+        var (ok, msg) = await _controller.ApplySharedProfileAsync(ShareCodeBox.Text);
+        if (ok)
+            SyncControls();
+        _controller.NotifyToast(msg, !ok);
     }
 
     private void OnSettingToggled(object sender, RoutedEventArgs e)
@@ -92,6 +172,12 @@ public partial class SystemView : System.Windows.Controls.UserControl
         var (ok, msg) = await SystemToolsService.AddDefenderExclusionAsync(_controller.Paths.AppRoot);
         _controller.NotifyToast(msg, !ok);
         await RefreshDefenderStatusAsync();
+    }
+
+    private async void OnFlushDnsClick(object sender, RoutedEventArgs e)
+    {
+        var (ok, msg) = await SystemToolsService.FlushDnsCacheAsync();
+        _controller.NotifyToast(msg, !ok);
     }
 
     private async void OnResetWinDivertClick(object sender, RoutedEventArgs e)

@@ -20,13 +20,15 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Hero Status + Power Core + Telemetry -->
+            <!-- Hero Status + Power Core + Telemetry + QR Code -->
             <Border Style="{StaticResource CardStyle}" Padding="20" Margin="0,0,0,14">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="192" />
-                        <ColumnDefinition Width="20" />
+                        <ColumnDefinition Width="184" />
+                        <ColumnDefinition Width="18" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="18" />
+                        <ColumnDefinition Width="156" />
                     </Grid.ColumnDefinitions>
 
                     <!-- Circular Telegram Proxy Power Core -->
@@ -164,6 +166,33 @@
                             <Button Grid.Column="1" Content="Копировать" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="OnCopyLinkClick" />
                         </Grid>
                     </StackPanel>
+
+                    <!-- Live QR Code for Mobile Telegram -->
+                    <Border Grid.Column="4" Style="{StaticResource SubCardStyle}" Padding="10" VerticalAlignment="Center">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Border Background="White" CornerRadius="8" Padding="6" HorizontalAlignment="Center">
+                                <Image x:Name="TgQrImage"
+                                       Width="124" Height="124"
+                                       RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                       Stretch="Uniform" />
+                            </Border>
+                            <TextBlock x:Name="TgQrCaptionText"
+                                       Text="QR для телефона"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource InkPrimaryBrush}"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,7,0,0" />
+                            <TextBlock x:Name="TgQrHintText"
+                                       Text="Наведите камеру"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource InkMutedBrush}"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Margin="0,1,0,0" />
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
 

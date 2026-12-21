@@ -415,6 +415,27 @@ public partial class DashboardView : System.Windows.Controls.UserControl
     private void OnOpenDnsClick(object sender, RoutedEventArgs e) => _openDns();
     private void OnOpenTelegramPageClick(object sender, RoutedEventArgs e) => _openTelegram();
 
+    private async void OnAutoFixWizardClick(object sender, RoutedEventArgs e)
+    {
+        AutoFixBtn.IsEnabled = false;
+        try
+        {
+            var (_, summary) = await _controller.RunAutoFixWizardAsync(step =>
+                Dispatcher.Invoke(() =>
+                {
+                    AutoFixBtn.Content = "Настройка…";
+                    ProbeSummaryText.Text = step;
+                }));
+            ProbeSummaryText.Text = summary;
+            OnCheckServicesClick(this, new RoutedEventArgs());
+        }
+        finally
+        {
+            AutoFixBtn.Content = "Настроить за 1 клик";
+            AutoFixBtn.IsEnabled = true;
+        }
+    }
+
     private void OnOpenTgInAppClick(object sender, RoutedEventArgs e) =>
         _controller.OpenTgProxyInTelegram();
 

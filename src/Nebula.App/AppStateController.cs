@@ -3,6 +3,7 @@ using System.IO;
 using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
 using Nebula.Core.Models;
+using Nebula.Core.SystemTools;
 using Nebula.Core.Telegram;
 
 namespace Nebula.App;
@@ -19,8 +20,10 @@ public sealed class AppStateController : IDisposable
     public TgWsProxyService TgProxy { get; }
     public NebulaSentinelService Sentinel { get; }
     public DomainListsManager Lists { get; }
+    public DomainSnifferService Sniffer { get; }
     public NetworkProbeService Probe { get; }
     public EnvironmentAuditor Auditor { get; }
+    public UpdateService Updater { get; }
 
     public IReadOnlyList<StrategyInfo> Strategies { get; private set; }
 
@@ -45,8 +48,15 @@ public sealed class AppStateController : IDisposable
             () => TgProxy.RefreshAfterNetworkChangeAsync());
         Sentinel.RecoveryTriggered += msg => NotifyToast(msg);
         Lists = new DomainListsManager(paths);
+        Sniffer = new DomainSnifferService(paths);
+        Engine.LogAdded += entry =>
+        {
+            if (entry.Source.Equals("winws2", StringComparison.OrdinalIgnoreCase))
+                Sniffer.IngestLogLine(entry.Message);
+        };
         Probe = new NetworkProbeService();
         Auditor = new EnvironmentAuditor(paths);
+        Updater = new UpdateService();
 
         Strategies = Catalog.LoadAll(Settings.CustomStrategies);
         Settings.IpSetMode = Lists.DetectIpSetMode();
@@ -272,6 +282,101 @@ public sealed class AppStateController : IDisposable
         {
             NotifyToast($"Не удалось открыть tg://proxy: {ex.Message}. Скопируйте ссылку вручную.", isError: true);
         }
+    }
+
+    public async Task<bool> AddDomainToBypassAsync(string domain)
+    {
+        var clean = DomainListsManager.NormalizeDomainLines(domain).FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(clean))
+            return false;
+
+        var existing = Lists.ReadCustomBypassDomains();
+        var merged = DomainListsManager.NormalizeDomainLines(existing + "\n" + clean);
+        Lists.SaveBypassDomains(Settings.EnabledServicePacks, string.Join(Environment.NewLine, merged));
+        SaveSettings();
+        NotifyToast($"Домен {clean} добавлен в список обхода.");
+        await RestartIfRunningAsync();
+        return true;
+    }
+
+    public async Task<(bool Ok, string Message)> ApplySharedProfileAsync(string shareCode)
+    {
+        if (!ProfileShareCodec.TryDecode(shareCode, out var profile, out var err) || profile is null)
+            return (false, err);
+
+        Settings.LaunchMode = profile.LaunchMode;
+        Settings.ActiveScenarioId = profile.ActiveScenarioId;
+        Settings.SelectedStrategyId = profile.SelectedStrategyId;
+        Settings.GameFilterMode = profile.GameFilterMode;
+        Settings.GameFilterTcpPorts = StrategyCatalog.IsValidPortRange(profile.GameFilterTcpPorts) ? profile.GameFilterTcpPorts : "1024-65535";
+        Settings.GameFilterUdpPorts = StrategyCatalog.IsValidPortRange(profile.GameFilterUdpPorts) ? profile.GameFilterUdpPorts : "1024-65535";
+        Settings.YoutubeWsMode = profile.YoutubeWsMode;
+        Settings.IpSetMode = profile.IpSetMode;
+        Settings.EnabledServicePacks = [.. profile.EnabledServicePacks];
+        Settings.Orchestrator = profile.Orchestrator;
+        Settings.Tuning = profile.Tuning;
+
+        Lists.SetIpSetMode(Settings.IpSetMode);
+        var mergedCustom = string.IsNullOrWhiteSpace(profile.CustomBypassDomains)
+            ? Lists.ReadCustomBypassDomains()
+            : profile.CustomBypassDomains;
+        Lists.SaveBypassDomains(Settings.EnabledServicePacks, mergedCustom);
+
+        SaveSettings();
+        await RestartIfRunningAsync();
+        return (true, "Профиль успешно импортирован и применён.");
+    }
+
+    /// <summary>Мастер «Настроить всё за 1 клик»: TCP Timestamps + Defender + DNS-кэш + запуск + проверка сервисов.</summary>
+    public async Task<(bool Ok, string Summary)> RunAutoFixWizardAsync(Action<string>? onStep = null)
+    {
+        var notes = new List<string>();
+
+        onStep?.Invoke("1/5 Включаю TCP Timestamps…");
+        var (tsOk, tsChanged) = await SystemToolsService.EnsureTcpTimestampsEnabledAsync();
+        notes.Add(tsOk ? (tsChanged ? "TCP Timestamps включены" : "TCP Timestamps OK") : "TCP Timestamps: нужны права админа");
+
+        onStep?.Invoke("2/5 Проверяю исключение Windows Defender…");
+        if (SystemToolsService.IsAdministrator())
+        {
+            if (!await SystemToolsService.IsDefenderExcludedAsync(Paths.AppRoot))
+            {
+                var (defOk, _) = await SystemToolsService.AddDefenderExclusionAsync(Paths.AppRoot);
+                notes.Add(defOk ? "Defender исключение добавлено" : "Defender: пропущено");
+            }
+            else
+            {
+                notes.Add("Defender OK");
+            }
+        }
+
+        onStep?.Invoke("3/5 Очищаю DNS-кэш Windows…");
+        await SystemToolsService.FlushDnsCacheAsync();
+        notes.Add("DNS-кэш очищен");
+
+        onStep?.Invoke("4/5 Запускаю Умный оркестратор Nebula…");
+        if (SystemToolsService.IsAdministrator())
+        {
+            Settings.LaunchMode = LaunchMode.SmartOrchestrator;
+            SaveSettings();
+            Sentinel.NotifyUserIntent(true);
+            var (engOk, engMsg) = await Engine.StartSmartOrchestratorAsync(Settings);
+            notes.Add(engOk ? "Обход DPI активен" : engMsg);
+        }
+        else
+        {
+            notes.Add("Обход DPI: запустите от админа");
+        }
+
+        onStep?.Invoke("5/5 Проверяю YouTube, Discord, SoundCloud и Roblox…");
+        await Task.Delay(700);
+        var probes = await Probe.ProbeAllQuickTargetsAsync();
+        int passed = probes.Count(p => p.Success);
+        notes.Add($"Сервисы: {passed}/{probes.Count}");
+
+        var summary = $"Мастер завершён: {string.Join(" · ", notes)}";
+        NotifyToast(summary, isError: passed == 0);
+        return (passed > 0, summary);
     }
 
     public void Dispose()
