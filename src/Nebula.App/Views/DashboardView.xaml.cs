@@ -45,10 +45,10 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         ApplyEngineStatus(_controller.Engine.CurrentStatus);
         ApplyTgProxyStatus(_controller.TgProxy.CurrentStatus);
 
-        _controller.Engine.StatusChanged += s => Dispatcher.Invoke(() => ApplyEngineStatus(s));
-        _controller.TgProxy.StatusChanged += s => Dispatcher.Invoke(() => ApplyTgProxyStatus(s));
-        _controller.StrategiesChanged += () => Dispatcher.Invoke(SyncFromSettings);
-        _controller.SettingsChanged += () => Dispatcher.Invoke(SyncFromSettings);
+        _controller.Engine.StatusChanged += s => Dispatcher.BeginInvoke(() => ApplyEngineStatus(s));
+        _controller.TgProxy.StatusChanged += s => Dispatcher.BeginInvoke(() => ApplyTgProxyStatus(s));
+        _controller.StrategiesChanged += () => Dispatcher.BeginInvoke(SyncFromSettings);
+        _controller.SettingsChanged += () => Dispatcher.BeginInvoke(SyncFromSettings);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) =>

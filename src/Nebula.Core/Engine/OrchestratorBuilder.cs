@@ -54,19 +54,20 @@ public sealed class OrchestratorBuilder
 
         new(
             "google-disorder",
-            "Fake Google + Disorder",
-            "YouTube / TLS",
-            "Fake TLS 1.3 (www.google.com) + обратный порядок TCP-сегментов (Disorder pos=1, midsld).",
+            "TLS Record Split + Fake Google + Disorder",
+            "YouTube / ТСПУ+",
+            "Разрез ClientHello на 2 валидные TLS-записи прямо в SNI + Fake Google TLS + обратный порядок сегментов (Disorder).",
             RequiresTcpTimestamps: true,
             new NativeDesyncRecipe(
-                "google-disorder", "Fake Google + Disorder", "YouTube / TLS",
-                "Fake Google TLS + обратный порядок сегментов.",
+                "google-disorder", "TLS Record Split + Fake Google + Disorder", "YouTube / ТСПУ+",
+                "TLS Record Split + Fake Google + Disorder.",
                 RequiresTcpTimestamps: true,
                 SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
                 FakeTlsSni: "www.google.com", PoisonMode: FakePoisonMode.BadTimestamp,
                 FakeRepeats: 6, FakeTtl: 4,
                 SplitMode: TcpSplitMode.Disorder, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
-                ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true)),
+                ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true,
+                SplitTlsRecord: true)),
 
         new(
             "hostfakesplit",

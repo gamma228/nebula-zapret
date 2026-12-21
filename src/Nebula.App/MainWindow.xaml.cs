@@ -319,7 +319,7 @@ public partial class MainWindow : Window
     private void OnTgStatusPillClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => NavigateToTelegram();
 
     private void OnTgProxyStatusChanged(TgProxyStatusSnapshot status) =>
-        Dispatcher.Invoke(() => ApplyTgProxyStatus(status));
+        Dispatcher.BeginInvoke(() => ApplyTgProxyStatus(status));
 
     private void ApplyTgProxyStatus(TgProxyStatusSnapshot status)
     {
@@ -344,7 +344,7 @@ public partial class MainWindow : Window
     }
 
     private void OnEngineStatusChanged(EngineStatusSnapshot status) =>
-        Dispatcher.Invoke(() => ApplyEngineStatus(status));
+        Dispatcher.BeginInvoke(() => ApplyEngineStatus(status));
 
     private void ApplyEngineStatus(EngineStatusSnapshot status)
     {
@@ -406,7 +406,7 @@ public partial class MainWindow : Window
 
     private void OnToastRequested(string message, bool isError)
     {
-        Dispatcher.Invoke(() =>
+        Dispatcher.BeginInvoke(() =>
         {
             ToastText.Text = message;
             ToastDot.Fill = (System.Windows.Media.Brush)FindResource(isError ? "DangerBrush" : "ActiveBrush");

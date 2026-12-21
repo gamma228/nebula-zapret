@@ -77,7 +77,46 @@ internal static class Program
                 Assert(batch.Count >= 2, $"Recipe {r.Id} produced too few packets");
             }
 
-            // 4. YouTube Window Clamp & Local RST
+            // 4. Deep SeqOverlap (up to 661B backwards with white SNI prefix, RFC 793 server trim exact match)
+            var sferumRecipe = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "alt11-sferum").NativeRecipe;
+            var ovlOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, sferumRecipe, out int ovlDelta);
+            Assert(ovlDelta == 0, "SeqOverlap should not shift stream length");
+            var ovlSeg1 = PacketParser.Parse(ovlOut[^2]);
+            var ovlSeg2 = PacketParser.Parse(ovlOut[^1]);
+            Assert(ovlSeg1.TcpSeq == 100000u && ovlSeg1.PayloadLength == 1, $"SeqOverlap seg1 mismatch: seq={ovlSeg1.TcpSeq}, len={ovlSeg1.PayloadLength}");
+            int actualBackOverlap = (int)(100001u - ovlSeg2.TcpSeq);
+            Assert(actualBackOverlap >= 500 && actualBackOverlap <= 661, $"Expected deep SeqOverlap 500..661B, got {actualBackOverlap}B");
+            Assert(ovlSeg2.TotalLength <= 1440, $"SeqOverlap seg2 must fit MTU (got {ovlSeg2.TotalLength})");
+            // Verify white SNI sits at start of seg2 payload and real tail bytes follow immediately after overlap
+            var seg2Payload = ovlOut[^1].AsSpan(ovlSeg2.PayloadOffset, ovlSeg2.PayloadLength);
+            Assert(PacketParser.TryExtractTlsSni(seg2Payload[..actualBackOverlap], out var ovlSni, out _, out _) && ovlSni == "www.sferum.ru",
+                $"Deep SeqOverlap prefix should contain white SNI www.sferum.ru, got {ovlSni}");
+            Assert(seg2Payload[actualBackOverlap..].SequenceEqual(clientHello.AsSpan(1)), "Deep SeqOverlap real tail bytes mismatch");
+
+            // 5. TLS Record Split (2 valid TLS Handshake records split inside SNI + Seq/Ack delta = +5)
+            var tlsRecOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, disorderRecipe, out int tlsRecDelta);
+            Assert(tlsRecDelta == 5, $"Expected TLS Record Split seqDelta=+5, got {tlsRecDelta}");
+            Assert(PacketDesyncTransforms.TrySplitTlsRecordInMiddleOfSni(clientHello, l7.HostOffsetInPayload, l7.HostLength, out var twoRecs, out int rec2Off),
+                "TLS Record Split failed");
+            Assert(twoRecs.Length == clientHello.Length + 5 && twoRecs[0] == 0x16 && twoRecs[rec2Off] == 0x16, "Two valid TLS record headers expected");
+            // Reassembling the two TLS record bodies must match original ClientHello handshake body byte-for-byte!
+            int r1Len = BinaryPrimitives.ReadUInt16BigEndian(twoRecs.AsSpan(3, 2));
+            int r2Len = BinaryPrimitives.ReadUInt16BigEndian(twoRecs.AsSpan(rec2Off + 3, 2));
+            var reassembled = twoRecs.AsSpan(5, r1Len).ToArray().Concat(twoRecs.AsSpan(rec2Off + 5, r2Len).ToArray()).ToArray();
+            Assert(reassembled.AsSpan().SequenceEqual(clientHello.AsSpan(5)), "Reassembled TLS Record Split body mismatch");
+
+            // Verify AdjustTcpSeqAckInPlace shifts outbound Seq +5 and inbound Ack -5
+            var nextOut = BuildIpv4TcpPacketWithTimestamp(0xC0A8010Au, 0x8EFAB90Eu, 54321, 443, seq: 100520, ack: 200001, tsVal: 900005, payload: [1, 2, 3, 4]);
+            var nextOutParsed = PacketParser.Parse(nextOut);
+            PacketDesyncTransforms.AdjustTcpSeqAckInPlace(nextOut, in nextOutParsed, delta: 5, isOutbound: true);
+            Assert(PacketParser.Parse(nextOut).TcpSeq == 100525u, "Outbound Seq +5 shift failed");
+
+            var nextIn = BuildIpv4TcpPacketWithTimestamp(0x8EFAB90Eu, 0xC0A8010Au, 443, 54321, seq: 200001, ack: 100525, tsVal: 900010, payload: []);
+            var nextInParsed = PacketParser.Parse(nextIn);
+            PacketDesyncTransforms.AdjustTcpSeqAckInPlace(nextIn, in nextInParsed, delta: 5, isOutbound: false);
+            Assert(PacketParser.Parse(nextIn).TcpAck == 100520u, "Inbound Ack -5 shift failed");
+
+            // 6. YouTube Window Clamp & Local RST
             var ackPkt = BuildIpv4TcpPacketWithTimestamp(0xC0A8010Au, 0x8EFAB90Eu, 54321, 443, seq: 100520, ack: 200001, tsVal: 900005, payload: []);
             var ackParsed = PacketParser.Parse(ackPkt);
             PacketDesyncTransforms.ClampTcpWindowInPlace(ackPkt, in ackParsed, 2);

@@ -134,7 +134,8 @@ public sealed class StrategyCatalog
         if (!string.IsNullOrWhiteSpace(settings.Tuning.ExtraArguments))
             recipes = recipes.Select(r => ApplyExtraDslOverrides(r, settings.Tuning.ExtraArguments)).ToList();
 
-        var filter = NebulaPacketSession.BuildWinDivertFilter(settings, needInboundForOrchestrator: adaptive || recipes.Any(r => r.PoisonMode == FakePoisonMode.AutoTtl));
+        var filter = NebulaPacketSession.BuildWinDivertFilter(settings,
+            needInboundForOrchestrator: adaptive || recipes.Any(r => r.PoisonMode == FakePoisonMode.AutoTtl || r.SplitTlsRecord));
         var sessionConfig = new NativeEngineSessionConfig(
             DisplayName: strategy.Name,
             WinDivertFilter: filter,
@@ -272,6 +273,15 @@ public sealed class StrategyCatalog
 
                 case "zero4":
                     r = r with { SendFakeZero4 = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1" };
+                    break;
+
+                case "tlsrec":
+                    r = r with { SplitTlsRecord = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1" };
+                    break;
+
+                case "seqovl":
+                    if (int.TryParse(val, out int ovl))
+                        r = r with { SeqOverlapBytes = Math.Clamp(ovl, 64, 680) };
                     break;
             }
         }

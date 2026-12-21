@@ -43,7 +43,9 @@ public sealed record NativeDesyncRecipe(
     bool ZeroIpId,
     int QuicFakeRepeats,
     bool QuicUpgradeV2,
-    bool QuicPadUdp);
+    bool QuicPadUdp,
+    bool SplitTlsRecord = false,
+    int SeqOverlapBytes = 661);
 
 /// <summary>
 /// Чистые алгоритмы пакетной десинхронизации Nebula v3.0:
@@ -54,17 +56,59 @@ public sealed record NativeDesyncRecipe(
 /// </summary>
 public static class PacketDesyncTransforms
 {
-    /// <summary>Строит серию выходных пакетов для десинхронизации TCP TLS ClientHello или HTTP Request.</summary>
+    /// <summary>
+    /// Строит серию выходных пакетов для десинхронизации TCP TLS ClientHello или HTTP Request.
+    /// Возвращает также seqDelta (+5 при активации TLS Record Split, иначе 0) для точной трансляции Seq/Ack потока.
+    /// </summary>
     public static List<byte[]> BuildTcpDesyncPackets(
         ReadOnlySpan<byte> originalPacket,
         in ParsedIpPacket parsed,
         in L7InspectResult l7,
         NativeDesyncRecipe recipe,
+        byte? observedServerTtl = null) =>
+        BuildTcpDesyncPackets(originalPacket, in parsed, in l7, recipe, out _, observedServerTtl);
+
+    public static List<byte[]> BuildTcpDesyncPackets(
+        ReadOnlySpan<byte> originalPacket,
+        in ParsedIpPacket parsed,
+        in L7InspectResult l7,
+        NativeDesyncRecipe recipe,
+        out int seqDelta,
         byte? observedServerTtl = null)
     {
+        seqDelta = 0;
         var output = new List<byte[]>(16);
         if (!parsed.IsValid || parsed.Protocol != L4Protocol.Tcp || parsed.PayloadLength < 4)
             return output;
+
+        // 0. Опциональный TLS Record Split: разрезаем один TLS ClientHello на 2 валидные TLS-записи прямо в середине SNI (+5 байт)
+        byte[]? tlsSplitPacketBuf = null;
+        ParsedIpPacket workParsed = parsed;
+        L7InspectResult workL7 = l7;
+        ReadOnlySpan<byte> workPacket = originalPacket;
+
+        if (recipe.SplitTlsRecord
+            && l7.Kind == L7PayloadKind.TlsClientHello
+            && l7.HostOffsetInPayload > 10
+            && l7.HostLength > 2
+            && parsed.PayloadLength <= 1380)
+        {
+            var payloadSpan = originalPacket.Slice(parsed.PayloadOffset, parsed.PayloadLength);
+            if (TrySplitTlsRecordInMiddleOfSni(payloadSpan, l7.HostOffsetInPayload, l7.HostLength, out var twoRecordsPayload, out int record2StartOffset))
+            {
+                tlsSplitPacketBuf = new byte[parsed.PayloadOffset + twoRecordsPayload.Length];
+                originalPacket[..parsed.PayloadOffset].CopyTo(tlsSplitPacketBuf);
+                twoRecordsPayload.CopyTo(tlsSplitPacketBuf.AsSpan(parsed.PayloadOffset));
+                PatchIpLengthAndId(tlsSplitPacketBuf, parsed.IsIPv6, parsed.IpHeaderLength, recipe.ZeroIpId, 0);
+                PacketParser.ComputeChecksums(tlsSplitPacketBuf);
+
+                workPacket = tlsSplitPacketBuf;
+                workParsed = PacketParser.Parse(tlsSplitPacketBuf);
+                // Ставим точку разбиения ровно на границе 1-й и 2-й TLS-записи!
+                workL7 = l7 with { HostOffsetInPayload = record2StartOffset, HostLength = 4 };
+                seqDelta = 5;
+            }
+        }
 
         // 1. Fake STUN decoy (обманывает DPI на старте потока)
         if (recipe.SendFakeStun)
@@ -72,7 +116,7 @@ public static class PacketDesyncTransforms
             var stunPayload = SyntheticPackets.BuildFakeStunBindingRequest();
             int reps = Math.Clamp(recipe.FakeRepeats / 2, 1, 8);
             for (int r = 0; r < reps; r++)
-                output.Add(BuildPoisonedTcpFake(originalPacket, parsed, stunPayload, recipe.PoisonMode, recipe.FakeTtl, observedServerTtl, r));
+                output.Add(BuildPoisonedTcpFake(workPacket, workParsed, stunPayload, recipe.PoisonMode, recipe.FakeTtl, observedServerTtl, r));
         }
 
         // 2. Fake Zero4 decoy (приём против жёсткого ТСПУ)
@@ -81,24 +125,24 @@ public static class PacketDesyncTransforms
             ReadOnlySpan<byte> zero4 = [0x00, 0x00, 0x00, 0x00];
             int reps = Math.Clamp(recipe.FakeRepeats / 2, 1, 8);
             for (int r = 0; r < reps; r++)
-                output.Add(BuildPoisonedTcpFake(originalPacket, parsed, zero4, FakePoisonMode.BadSeqAck, recipe.FakeTtl, observedServerTtl, r));
+                output.Add(BuildPoisonedTcpFake(workPacket, workParsed, zero4, FakePoisonMode.BadSeqAck, recipe.FakeTtl, observedServerTtl, r));
         }
 
         // 3. Fake TLS 1.3 ClientHello с выбранным белым SNI
         if (recipe.SendFakeTls && l7.Kind == L7PayloadKind.TlsClientHello)
         {
-            var fakeTls = SyntheticPackets.BuildFakeTlsClientHello(recipe.FakeTlsSni, Math.Max(517, Math.Min(parsed.PayloadLength, 680)));
+            var fakeTls = SyntheticPackets.BuildFakeTlsClientHello(recipe.FakeTlsSni, Math.Max(517, Math.Min(workParsed.PayloadLength, 680)));
             int reps = Math.Clamp(recipe.FakeRepeats, 1, 16);
             for (int r = 0; r < reps; r++)
-                output.Add(BuildPoisonedTcpFake(originalPacket, parsed, fakeTls, recipe.PoisonMode, recipe.FakeTtl, observedServerTtl, r));
+                output.Add(BuildPoisonedTcpFake(workPacket, workParsed, fakeTls, recipe.PoisonMode, recipe.FakeTtl, observedServerTtl, r));
         }
 
-        // 4. Сегментация реального пакета (MultiSplit / Disorder / SeqOverlap / HostFakeSplit)
-        var splitPoints = ComputeSplitPoints(parsed.PayloadLength, l7, recipe);
+        // 4. Сегментация реального пакета (MultiSplit / Disorder / Deep SeqOverlap / HostFakeSplit)
+        var splitPoints = ComputeSplitPoints(workParsed.PayloadLength, workL7, recipe);
         if (recipe.SplitMode == TcpSplitMode.None || splitPoints.Count == 0)
         {
-            var clone = originalPacket[..parsed.TotalLength].ToArray();
-            if (recipe.ZeroIpId && !parsed.IsIPv6)
+            var clone = workPacket[..workParsed.TotalLength].ToArray();
+            if (recipe.ZeroIpId && !workParsed.IsIPv6)
             {
                 clone[4] = 0;
                 clone[5] = 0;
@@ -108,20 +152,20 @@ public static class PacketDesyncTransforms
             return output;
         }
 
-        if (recipe.SplitMode == TcpSplitMode.HostFakeSplit && l7.HostOffsetInPayload > 0 && l7.HostLength > 2)
+        if (recipe.SplitMode == TcpSplitMode.HostFakeSplit && seqDelta == 0 && workL7.HostOffsetInPayload > 0 && workL7.HostLength > 2)
         {
-            BuildHostFakeSplitSegments(output, originalPacket, parsed, l7, recipe, observedServerTtl);
+            BuildHostFakeSplitSegments(output, workPacket, workParsed, workL7, recipe, observedServerTtl);
             return output;
         }
 
         if (recipe.SplitMode == TcpSplitMode.SeqOverlap && splitPoints.Count >= 1)
         {
-            BuildSeqOverlapSegments(output, originalPacket, parsed, splitPoints[0], recipe);
+            BuildSeqOverlapSegments(output, workPacket, workParsed, splitPoints[0], recipe);
             return output;
         }
 
         // MultiSplit / Disorder
-        var segments = SliceTcpPayloadIntoPackets(originalPacket, parsed, splitPoints, recipe.ZeroIpId);
+        var segments = SliceTcpPayloadIntoPackets(workPacket, workParsed, splitPoints, recipe.ZeroIpId);
         if (recipe.SplitMode == TcpSplitMode.Disorder)
         {
             // Отправляем сегменты в обратном порядке (tail -> head): stateless DPI не собирает SNI!
@@ -134,6 +178,102 @@ public static class PacketDesyncTransforms
         }
 
         return output;
+    }
+
+    /// <summary>
+    /// Разрезает одиночную TLS Handshake запись (0x16 0x03 0x01 LL) на 2 валидные TLS-записи прямо в середине домена SNI.
+    /// Согласно RFC 5246/8446 любой TLS-сервер обязан склеить две записи, а большинство ТСПУ парсит только первую запись.
+    /// </summary>
+    public static bool TrySplitTlsRecordInMiddleOfSni(
+        ReadOnlySpan<byte> tlsRecord,
+        int hostOffsetInPayload,
+        int hostLength,
+        out byte[] twoRecordsPayload,
+        out int record2Offset)
+    {
+        twoRecordsPayload = [];
+        record2Offset = 0;
+
+        if (tlsRecord.Length < 48 || tlsRecord[0] != 0x16 || tlsRecord[1] != 0x03)
+            return false;
+
+        int recLen = BinaryPrimitives.ReadUInt16BigEndian(tlsRecord.Slice(3, 2));
+        if (5 + recLen != tlsRecord.Length)
+            return false;
+
+        int splitBodyOffset = (hostOffsetInPayload - 5) + hostLength / 2;
+        if (splitBodyOffset <= 4 || splitBodyOffset >= recLen - 4)
+            return false;
+
+        int part1Len = splitBodyOffset;
+        int part2Len = recLen - splitBodyOffset;
+
+        twoRecordsPayload = new byte[5 + part1Len + 5 + part2Len];
+        // Record 1
+        twoRecordsPayload[0] = 0x16;
+        twoRecordsPayload[1] = tlsRecord[1];
+        twoRecordsPayload[2] = tlsRecord[2];
+        BinaryPrimitives.WriteUInt16BigEndian(twoRecordsPayload.AsSpan(3, 2), (ushort)part1Len);
+        tlsRecord.Slice(5, part1Len).CopyTo(twoRecordsPayload.AsSpan(5));
+
+        // Record 2
+        record2Offset = 5 + part1Len;
+        twoRecordsPayload[record2Offset] = 0x16;
+        twoRecordsPayload[record2Offset + 1] = tlsRecord[1];
+        twoRecordsPayload[record2Offset + 2] = tlsRecord[2];
+        BinaryPrimitives.WriteUInt16BigEndian(twoRecordsPayload.AsSpan(record2Offset + 3, 2), (ushort)part2Len);
+        tlsRecord.Slice(5 + part1Len, part2Len).CopyTo(twoRecordsPayload.AsSpan(record2Offset + 5));
+
+        return true;
+    }
+
+    /// <summary>Сдвигает TCP Seq (исходящие) или TCP Ack + SACK (входящие) для потоков с TLS Record Split (+5 байт).</summary>
+    public static void AdjustTcpSeqAckInPlace(Span<byte> packet, in ParsedIpPacket parsed, int delta, bool isOutbound)
+    {
+        if (!parsed.IsValid || parsed.Protocol != L4Protocol.Tcp || delta == 0)
+            return;
+
+        if (isOutbound)
+        {
+            uint newSeq = unchecked(parsed.TcpSeq + (uint)delta);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(parsed.L4Offset + 4, 4), newSeq);
+        }
+        else
+        {
+            if ((parsed.TcpFlags & TcpFlags.Ack) != 0)
+            {
+                uint newAck = unchecked(parsed.TcpAck - (uint)delta);
+                BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(parsed.L4Offset + 8, 4), newAck);
+            }
+
+            // Корректируем SACK-блоки (TCP Option Kind=5), если сервер их прислал
+            int pos = parsed.L4Offset + 20;
+            int end = parsed.L4Offset + parsed.L4HeaderLength;
+            while (pos < end)
+            {
+                byte kind = packet[pos];
+                if (kind == 0) break;
+                if (kind == 1) { pos++; continue; }
+                if (pos + 1 >= end) break;
+                byte len = packet[pos + 1];
+                if (len < 2 || pos + len > end) break;
+
+                if (kind == 5 && len >= 10)
+                {
+                    for (int s = pos + 2; s + 8 <= pos + len; s += 8)
+                    {
+                        uint left = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(s, 4));
+                        uint right = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(s + 4, 4));
+                        BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(s, 4), unchecked(left - (uint)delta));
+                        BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(s + 4, 4), unchecked(right - (uint)delta));
+                    }
+                }
+
+                pos += len;
+            }
+        }
+
+        PacketParser.ComputeChecksums(packet[..parsed.TotalLength]);
     }
 
     /// <summary>Строит серию выходных пакетов для десинхронизации UDP:443 QUIC Initial.</summary>
@@ -348,7 +488,7 @@ public static class PacketDesyncTransforms
         int firstLen = Math.Clamp(splitPos, 1, parsed.PayloadLength - 1);
         int tailLen = parsed.PayloadLength - firstLen;
 
-        // Сегмент 1: [0..firstLen]
+        // Сегмент 1: реальное начало [0..firstLen] с исходным Seq
         var seg1 = new byte[hdrLen + firstLen];
         originalPacket[..hdrLen].CopyTo(seg1);
         originalPacket.Slice(hdrLen, firstLen).CopyTo(seg1.AsSpan(hdrLen));
@@ -357,16 +497,25 @@ public static class PacketDesyncTransforms
         PacketParser.ComputeChecksums(seg1);
         output.Add(seg1);
 
-        // Сегмент 2 с наложением (SeqOverlap): начинаем на overlapLen байт РАНЬШЕ, заполняя зону пересечения подделкой!
-        int overlapLen = Math.Min(firstLen, 16);
-        var fakePattern = SyntheticPackets.BuildFakeTlsClientHello(recipe.FakeTlsSni, 517);
+        // ГЛУБОКИЙ SeqOverlap (до 661 Б назад, как в ALT11 — безопасно вписывается в MTU 1500):
+        // Сегмент 2 начинается на overlapLen байт ЛЕВЕЕ RCV.NXT (Seq = S + firstLen - overlapLen).
+        // Первые overlapLen байт — полноценный белый Fake TLS 1.3 ClientHello (Sferum/Max/Google).
+        // Сервер по RFC 793 отрезает всё левее RCV.NXT и забирает чистый хвост [firstLen..end],
+        // а ТСПУ видит белый ClientHello в начале пакета и пропускает соединение!
+        int maxMtuSafeOverlap = Math.Max(0, 1440 - hdrLen - tailLen);
+        int desiredOverlap = Math.Clamp(recipe.SeqOverlapBytes, 64, 680);
+        int overlapLen = Math.Min(desiredOverlap, maxMtuSafeOverlap);
+        if (overlapLen < 16)
+            overlapLen = Math.Min(firstLen, 16);
+
+        var fakePattern = SyntheticPackets.BuildFakeTlsClientHello(recipe.FakeTlsSni, Math.Max(517, overlapLen));
         var seg2 = new byte[hdrLen + overlapLen + tailLen];
         originalPacket[..hdrLen].CopyTo(seg2);
         fakePattern.AsSpan(0, overlapLen).CopyTo(seg2.AsSpan(hdrLen));
         originalPacket.Slice(hdrLen + firstLen, tailLen).CopyTo(seg2.AsSpan(hdrLen + overlapLen));
 
         PatchIpLengthAndId(seg2, parsed.IsIPv6, parsed.IpHeaderLength, recipe.ZeroIpId, 2);
-        uint overlapSeq = unchecked(parsed.TcpSeq + (uint)(firstLen - overlapLen));
+        uint overlapSeq = unchecked(parsed.TcpSeq + (uint)firstLen - (uint)overlapLen);
         BinaryPrimitives.WriteUInt32BigEndian(seg2.AsSpan(parsed.L4Offset + 4, 4), overlapSeq);
         PacketParser.ComputeChecksums(seg2);
         output.Add(seg2);

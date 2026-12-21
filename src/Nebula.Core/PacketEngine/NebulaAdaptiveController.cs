@@ -77,6 +77,7 @@ public sealed class NebulaAdaptiveController
         public long ServerPayloadBytes;
         public bool OutcomeRecorded;
         public int AppliedRecipeIndex;
+        public int OutSeqDelta;
         public DateTimeOffset LastActivity;
     }
 
@@ -142,6 +143,9 @@ public sealed class NebulaAdaptiveController
 
         return lower;
     }
+
+    public FlowState? GetFlowOrNull(FlowKey key) =>
+        _flows.TryGetValue(key, out var state) ? state : null;
 
     public FlowState GetOrCreateFlow(FlowKey key)
     {

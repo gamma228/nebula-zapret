@@ -11,6 +11,8 @@ public partial class OrchestratorView : System.Windows.Controls.UserControl
     private readonly AppStateController _controller;
     private readonly List<string> _orderedRecipeIds = [];
     private readonly HashSet<string> _enabledRecipeIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Windows.Threading.DispatcherTimer _eventsTimer;
+    private volatile bool _eventsDirty;
     private bool _suppress;
 
     public OrchestratorView(AppStateController controller)
@@ -24,8 +26,29 @@ public partial class OrchestratorView : System.Windows.Controls.UserControl
 
         LoadFromSettings();
 
-        _controller.Engine.OrchestratorEventAdded += ev => Dispatcher.Invoke(() => AppendEvent(ev));
-        _controller.SettingsChanged += () => Dispatcher.Invoke(UpdateSummary);
+        // Без синхронного Dispatcher.Invoke на пакетном потоке!
+        _controller.Engine.OrchestratorEventAdded += _ => _eventsDirty = true;
+        _controller.SettingsChanged += () => Dispatcher.BeginInvoke(UpdateSummary);
+
+        _eventsTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _eventsTimer.Tick += (_, _) =>
+        {
+            if (IsVisible && _eventsDirty)
+            {
+                _eventsDirty = false;
+                RefreshOrchestratorEvents();
+            }
+        };
+        _eventsTimer.Start();
+
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                _eventsDirty = false;
+                RefreshOrchestratorEvents();
+            }
+        };
     }
 
     private void LoadFromSettings()
@@ -308,7 +331,7 @@ public partial class OrchestratorView : System.Windows.Controls.UserControl
             _controller.NotifyToast("Обученная память оркестратора очищена.");
     }
 
-    private void AppendEvent(OrchestratorEvent ev)
+    private void RefreshOrchestratorEvents()
     {
         var sb = new StringBuilder();
         var learned = _controller.Engine.GetLearnedDomains();

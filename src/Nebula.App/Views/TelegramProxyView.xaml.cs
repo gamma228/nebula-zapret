@@ -27,8 +27,8 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
         SyncSettingsToUi();
         ApplyStatus(_controller.TgProxy.CurrentStatus);
 
-        _controller.TgProxy.StatusChanged += s => Dispatcher.Invoke(() => ApplyStatus(s));
-        _controller.SettingsChanged += () => Dispatcher.Invoke(SyncSettingsToUi);
+        _controller.TgProxy.StatusChanged += s => Dispatcher.BeginInvoke(() => ApplyStatus(s));
+        _controller.SettingsChanged += () => Dispatcher.BeginInvoke(SyncSettingsToUi);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => ApplyStatus(_controller.TgProxy.CurrentStatus);

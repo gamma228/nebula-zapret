@@ -211,6 +211,15 @@ public sealed class NebulaPacketSession : IDisposable
                 : ReadOnlySpan<byte>.Empty;
 
             _adaptive.OnInboundTcp(key, in parsed, payload);
+
+            // Если на этом потоке сработал TLS Record Split (+5 байт), откатываем Ack/SACK обратно для клиента
+            var flow = _adaptive.GetFlowOrNull(key);
+            if (flow is { OutSeqDelta: not 0 })
+            {
+                PacketDesyncTransforms.AdjustTcpSeqAckInPlace(packet, in parsed, flow.OutSeqDelta, isOutbound: false);
+                addr.TcpChecksum = true;
+                addr.IpChecksum = !parsed.IsIPv6;
+            }
         }
 
         WinDivertNative.Send(handle, packet, ref addr, out _);
@@ -244,6 +253,14 @@ public sealed class NebulaPacketSession : IDisposable
         ref WinDivertAddress addr,
         NebulaAdaptiveController.FlowState flow)
     {
+        // Если на этом потоке ранее был применён TLS Record Split (+5 байт), сдвигаем Seq всех последующих исходящих пакетов!
+        if (flow.OutSeqDelta != 0 && (parsed.TcpFlags & TcpFlags.Syn) == 0 && parsed.TcpSeq != flow.InitialClientHelloSeq)
+        {
+            PacketDesyncTransforms.AdjustTcpSeqAckInPlace(packet, in parsed, flow.OutSeqDelta, isOutbound: true);
+            addr.TcpChecksum = true;
+            addr.IpChecksum = !parsed.IsIPv6;
+        }
+
         // YouTube 4K Window Clamp: на первых ACK-пакетах потока googlevideo зажимаем TCP Window Size
         if (_config.YoutubeWsMode != YoutubeWsMode.Disabled
             && flow.IsYoutubeMedia
@@ -336,7 +353,10 @@ public sealed class NebulaPacketSession : IDisposable
         var (recipe, recipeIdx) = _adaptive.SelectRecipe(hostKey);
         flow.AppliedRecipeIndex = recipeIdx;
 
-        var desyncPackets = PacketDesyncTransforms.BuildTcpDesyncPackets(packet, in parsed, in l7, recipe, flow.ServerTtl);
+        var desyncPackets = PacketDesyncTransforms.BuildTcpDesyncPackets(packet, in parsed, in l7, recipe, out int seqDelta, flow.ServerTtl);
+        if (seqDelta != 0 && flow.OutSeqDelta == 0)
+            flow.OutSeqDelta = seqDelta;
+
         if (desyncPackets.Count == 0)
         {
             WinDivertNative.Send(handle, packet, ref addr, out _);

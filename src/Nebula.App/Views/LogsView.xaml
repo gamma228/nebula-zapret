@@ -10,11 +10,15 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,12,0">
                 <TextBlock Text="Журнал работы" Style="{StaticResource PageTitleStyle}" />
-                <TextBlock Text="Живой вывод нативного движка Nebula Core, оркестратора, Telegram Proxy и системных событий" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" />
+                <TextBlock x:Name="LogStatsText" Text="Живой вывод нативного движка Nebula Core, оркестратора, Telegram Proxy и системных событий" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="Копировать" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnCopyClick" />
                 <Button Content="Сохранить в файл" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnSaveClick" />
                 <Button Content="Очистить" Style="{StaticResource DangerButton}" Click="OnClearClick" />
@@ -29,7 +33,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <ComboBox x:Name="FilterCombo" Grid.Column="0" Width="170" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnFilterChanged">
+            <ComboBox x:Name="FilterCombo" Grid.Column="0" Width="190" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnFilterChanged">
                 <ComboBoxItem Content="Все записи" IsSelected="True" />
                 <ComboBoxItem Content="Только Nebula" />
                 <ComboBoxItem Content="Только движок Nebula" />
@@ -39,13 +43,30 @@
             <TextBox x:Name="SearchBox" Grid.Column="2" Style="{StaticResource NebulaTextBox}" TextChanged="OnSearchChanged" ToolTip="Фильтр по тексту журнала" />
         </Grid>
 
-        <!-- Monospace Log Output -->
-        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0">
-            <TextBox x:Name="LogTextBox"
-                     Style="{StaticResource NebulaEditorBox}"
+        <!-- High-Speed Virtualized Log Viewer (never freezes UI!) -->
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="6">
+            <ListBox x:Name="LogListBox"
+                     Background="Transparent"
                      BorderThickness="0"
-                     IsReadOnly="True"
-                     TextWrapping="NoWrap" />
+                     Foreground="{DynamicResource InkPrimaryBrush}"
+                     FontFamily="{StaticResource MonoFont}"
+                     FontSize="12"
+                     ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Item">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="6,2" />
+                        <Setter Property="Margin" Value="0" />
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Focusable" Value="False" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
+            </ListBox>
         </Border>
     </Grid>
 </UserControl>
