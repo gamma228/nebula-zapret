@@ -50,7 +50,7 @@ public sealed record StrategyBenchmarkEntry(
 
 /// <summary>
 /// Пошаговая диагностика соединений (DNS → TCP → TLS → HTTP) и автоматический
-/// подбор лучшей стратегии Zapret 2 под текущего провайдера.
+/// подбор лучшей стратегии Nebula Core v3 под текущего провайдера.
 /// </summary>
 public sealed class NetworkProbeService
 {
@@ -81,6 +81,30 @@ public sealed class NetworkProbeService
         string hostOrUrl,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
+    {
+        var first = await ProbeSiteSingleAttemptAsync(name, hostOrUrl, timeout, cancellationToken).ConfigureAwait(false);
+        if (first.Success || cancellationToken.IsCancellationRequested)
+            return first;
+
+        // Если на 1-й попытке произошёл быстрый сброс TLS (например, оркестратор только что переключил рецепт
+        // и прислал локальный RST для переподключения) — делаем 1 честный повтор, как реальный браузер.
+        if (first.ReachedStage == ProbeStage.Tls && first.TotalMs < 2200)
+        {
+            await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+            var second = await ProbeSiteSingleAttemptAsync(name, hostOrUrl, timeout, cancellationToken).ConfigureAwait(false);
+            if (second.Success)
+                return second with { Summary = $"{second.Summary} (авто-повтор)" };
+            return second;
+        }
+
+        return first;
+    }
+
+    private async Task<SiteProbeResult> ProbeSiteSingleAttemptAsync(
+        string name,
+        string hostOrUrl,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
     {
         var host = CleanHost(hostOrUrl);
         if (string.IsNullOrWhiteSpace(host))

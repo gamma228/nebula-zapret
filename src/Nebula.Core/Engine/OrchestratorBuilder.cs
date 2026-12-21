@@ -70,6 +70,22 @@ public sealed class OrchestratorBuilder
                 SplitTlsRecord: true)),
 
         new(
+            "md5sig-sferum",
+            "TCP MD5Sig + Fake Sferum + Disorder",
+            "Cloudflare / Discord",
+            "RFC 2385 TCP Option 19 (MD5Sig): Cloudflare/Discord/Google тихо отбрасывают фейк в ядре без RST при любом TTL и без Timestamps + обратный Disorder.",
+            RequiresTcpTimestamps: false,
+            new NativeDesyncRecipe(
+                "md5sig-sferum", "TCP MD5Sig + Fake Sferum + Disorder", "Cloudflare / Discord",
+                "TCP MD5Sig Fake TLS (Sferum) + Disorder.",
+                RequiresTcpTimestamps: false,
+                SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
+                FakeTlsSni: "www.sferum.ru", PoisonMode: FakePoisonMode.BadMd5Sig,
+                FakeRepeats: 6, FakeTtl: 4,
+                SplitMode: TcpSplitMode.Disorder, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
+                ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true)),
+
+        new(
             "hostfakesplit",
             "HostFakeSplit (Google SNI)",
             "Анти-DPI",

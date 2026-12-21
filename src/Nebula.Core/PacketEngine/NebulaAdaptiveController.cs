@@ -70,6 +70,12 @@ public sealed class NebulaAdaptiveController
         public string? HostKey;
         public string? RawHost;
         public bool IsYoutubeMedia;
+        public bool SawSynAck;
+        public bool ServerSawTimestamps;
+        public bool ClientClosed;
+        public bool SawServerHello;
+        public bool SawServerAppData;
+        public bool ClientHelloDesynced;
         public byte? ServerTtl;
         public int OutPacketCount;
         public uint InitialClientHelloSeq;
@@ -147,6 +153,20 @@ public sealed class NebulaAdaptiveController
     public FlowState? GetFlowOrNull(FlowKey key) =>
         _flows.TryGetValue(key, out var state) ? state : null;
 
+    /// <summary>Сбрасывает состояние потока при новом TCP SYN (защита от переиспользования эфемерных портов).</summary>
+    public FlowState ResetFlow(FlowKey key)
+    {
+        if (_flows.Count > MaxTrackedFlows)
+            CleanupStaleFlows();
+
+        var fresh = new FlowState { LastActivity = DateTimeOffset.UtcNow };
+        _flows[key] = fresh;
+        return fresh;
+    }
+
+    public NativeDesyncRecipe GetRecipeByIndex(int index) =>
+        _recipes[Math.Clamp(index, 0, _recipes.Count - 1)];
+
     public FlowState GetOrCreateFlow(FlowKey key)
     {
         if (_flows.Count > MaxTrackedFlows)
@@ -202,7 +222,7 @@ public sealed class NebulaAdaptiveController
         return false;
     }
 
-    /// <summary>Обрабатывает входящий TCP-пакет от сервера (SYN-ACK TTL, DPI RST, HTTP-редирект, успешные данные).</summary>
+    /// <summary>Обрабатывает входящий TCP-пакет от сервера (SYN-ACK TTL/TS, TLS ServerHello/Alert, DPI RST, HTTP-редирект).</summary>
     public void OnInboundTcp(FlowKey key, in ParsedIpPacket parsed, ReadOnlySpan<byte> payload)
     {
         if (!_flows.TryGetValue(key, out var flow))
@@ -211,41 +231,65 @@ public sealed class NebulaAdaptiveController
         flow.LastActivity = DateTimeOffset.UtcNow;
 
         if ((parsed.TcpFlags & (TcpFlags.Syn | TcpFlags.Ack)) == (TcpFlags.Syn | TcpFlags.Ack))
+        {
+            flow.SawSynAck = true;
             flow.ServerTtl = parsed.Ttl;
+            flow.ServerSawTimestamps = parsed.TcpTimestampValOffset > 0;
+        }
 
         if (flow.HostKey is null || flow.OutcomeRecorded)
             return;
 
-        // 1. Входящий RST на старте соединения -> признак блокировки ТСПУ
-        if ((parsed.TcpFlags & TcpFlags.Rst) != 0 && flow.ServerPayloadBytes < 4096)
+        // 1. Входящий RST до завершения TLS-рукопожатия (и не после закрытия сокета клиентом!) -> блокировка ТСПУ
+        if ((parsed.TcpFlags & TcpFlags.Rst) != 0)
         {
-            flow.OutcomeRecorded = true;
-            Interlocked.Increment(ref _rstsDetected);
-            RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, "DPI TCP RST");
+            if (!flow.ClientClosed && !flow.SawServerHello && flow.ServerPayloadBytes < 2048)
+            {
+                flow.OutcomeRecorded = true;
+                Interlocked.Increment(ref _rstsDetected);
+                RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, "DPI TCP RST");
+            }
             return;
         }
 
-        // 2. Входящий HTTP-редирект на страницу-заглушку провайдера
-        if (parsed.PayloadLength >= 12)
-        {
-            var l7 = PacketParser.InspectL7(L4Protocol.Tcp, payload);
-            if (l7.Kind == L7PayloadKind.HttpResponse && l7.HttpStatusCode is 301 or 302 or 307
-                && !string.IsNullOrWhiteSpace(l7.HttpLocation)
-                && !string.IsNullOrWhiteSpace(flow.RawHost)
-                && !l7.HttpLocation.Contains(flow.RawHost, StringComparison.OrdinalIgnoreCase))
-            {
-                flow.OutcomeRecorded = true;
-                Interlocked.Increment(ref _redirectsDetected);
-                RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, $"DPI HTTP {l7.HttpStatusCode} редирект");
-                return;
-            }
-        }
-
-        // 3. Сервер прислал >= 3072 байт полезных данных без RST -> рецепт работает!
         if (parsed.PayloadLength > 0)
         {
+            // 2. TLS Fatal Alert от сервера до установки сессии -> возможная несовместимость рецепта с сервером
+            if (!flow.SawServerAppData && payload.Length >= 7
+                && payload[0] == 0x15 && payload[1] == 0x03 && payload[5] == 0x02)
+            {
+                flow.OutcomeRecorded = true;
+                Interlocked.Increment(ref _rstsDetected);
+                RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, $"TLS Fatal Alert (0x{payload[6]:X2})");
+                return;
+            }
+
+            // Детектируем валидный TLS ServerHello (0x16 0x03 .. 0x02) и TLS ApplicationData (0x17 0x03)
+            if (payload.Length >= 6 && payload[0] == 0x16 && payload[1] == 0x03 && payload[5] == 0x02)
+                flow.SawServerHello = true;
+            if (payload.Length >= 5 && payload[0] == 0x17 && payload[1] == 0x03)
+                flow.SawServerAppData = true;
+
+            // 3. Входящий HTTP-редирект на страницу-заглушку провайдера
+            if (parsed.PayloadLength >= 12)
+            {
+                var l7 = PacketParser.InspectL7(L4Protocol.Tcp, payload);
+                if (l7.Kind == L7PayloadKind.HttpResponse && l7.HttpStatusCode is 301 or 302 or 307
+                    && !string.IsNullOrWhiteSpace(l7.HttpLocation)
+                    && !string.IsNullOrWhiteSpace(flow.RawHost)
+                    && !l7.HttpLocation.Contains(flow.RawHost, StringComparison.OrdinalIgnoreCase))
+                {
+                    flow.OutcomeRecorded = true;
+                    Interlocked.Increment(ref _redirectsDetected);
+                    RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, $"DPI HTTP {l7.HttpStatusCode} редирект");
+                    return;
+                }
+            }
+
+            // 4. Сервер прислал валидный TLS ServerHello + данные (или >= 3072 Б полезной нагрузки) -> рецепт работает!
             flow.ServerPayloadBytes += parsed.PayloadLength;
-            if (flow.ServerPayloadBytes >= 3072)
+            bool tlsHandshakeSucceeded = flow.SawServerHello && (flow.SawServerAppData || flow.ServerPayloadBytes >= 1200);
+            if (tlsHandshakeSucceeded || flow.ServerPayloadBytes >= 3072)
             {
                 flow.OutcomeRecorded = true;
                 RecordSuccess(flow.HostKey, flow.AppliedRecipeIndex);

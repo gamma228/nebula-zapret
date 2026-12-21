@@ -237,6 +237,7 @@ public sealed class StrategyCatalog
                         "ttl" or "lowttl" => r with { PoisonMode = FakePoisonMode.LowTtl, RequiresTcpTimestamps = false },
                         "autottl" => r with { PoisonMode = FakePoisonMode.AutoTtl, RequiresTcpTimestamps = false },
                         "badsum" or "badchecksum" => r with { PoisonMode = FakePoisonMode.BadChecksum, RequiresTcpTimestamps = false },
+                        "md5" or "md5sig" or "badmd5sig" => r with { PoisonMode = FakePoisonMode.BadMd5Sig, RequiresTcpTimestamps = false },
                         _ => r
                     };
                     break;
@@ -304,12 +305,12 @@ public sealed class StrategyCatalog
             {
                 Id = "nebula-smart-circular",
                 Name = "Nebula Auto-Pilot (Умный оркестратор)",
-                Description = "Самообучающееся кольцо из 6 нативных рецептов на C# + 42 CDN-семейства + быстрый RST при дропе + YouTube 4K.",
+                Description = "Самообучающееся кольцо из 7 нативных рецептов на C# (SeqOverlap, TLS Record Split, TCP MD5Sig, AutoTTL) + 42 CDN-семейства + быстрый RST.",
                 Category = "Умные",
-                RawArguments = "adaptive=true recipes=alt11-sferum,google-disorder,hostfakesplit,youtube-zero4,badseq-no-ts,white-sni-max",
+                RawArguments = "adaptive=true recipes=alt11-sferum,google-disorder,md5sig-sferum,hostfakesplit,youtube-zero4,badseq-no-ts,white-sni-max",
                 IsRecommended = true, IsSmartOrchestrator = true, UsesTcpTimestamps = true, SortOrder = 1
             },
-            [r["alt11-sferum"], r["google-disorder"], r["hostfakesplit"], r["youtube-zero4"], r["badseq-no-ts"], r["white-sni-max"]]),
+            [r["alt11-sferum"], r["google-disorder"], r["md5sig-sferum"], r["hostfakesplit"], r["youtube-zero4"], r["badseq-no-ts"], r["white-sni-max"]]),
 
             // 2. Auto-Pilot Lite
             new(new StrategyInfo
@@ -375,13 +376,13 @@ public sealed class StrategyCatalog
             new(new StrategyInfo
             {
                 Id = "nebula-discord-aio",
-                Name = "Nebula Discord All-in-One",
-                Description = "Усиленный профиль под Discord: голос UDP/STUN, шлюз, медиа и картинки CDN через HostFakeSplit.",
+                Name = "Nebula Discord All-in-One (MD5Sig + TLS Split)",
+                Description = "Усиленный профиль под Discord, Discord CDN и Cloudflare: TCP MD5Sig Fake + TLS Record Split + Disorder + голос UDP/STUN.",
                 Category = "Nebula",
-                RawArguments = "poison=badts split=hostfakesplit sni=www.google.com repeats=6 stun=true",
-                IsRecommended = false, UsesTcpTimestamps = true, SortOrder = 7
+                RawArguments = "poison=md5sig split=disorder tlsrec=1 sni=www.sferum.ru repeats=6",
+                IsRecommended = true, UsesTcpTimestamps = false, SortOrder = 7
             },
-            [r["hostfakesplit"] with { Id = "nebula-discord-aio", SendFakeStun = true, FakeRepeats = 6 }]),
+            [r["md5sig-sferum"] with { Id = "nebula-discord-aio", SplitTlsRecord = true, FakeRepeats = 6 }]),
 
             // 8. Nebula Stealth (White SNI РФ)
             new(new StrategyInfo

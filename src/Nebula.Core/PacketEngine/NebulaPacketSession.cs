@@ -213,10 +213,13 @@ public sealed class NebulaPacketSession : IDisposable
             _adaptive.OnInboundTcp(key, in parsed, payload);
 
             // Если на этом потоке сработал TLS Record Split (+5 байт), откатываем Ack/SACK обратно для клиента
+            // (строго НЕ на SYN-ACK и только когда Ack уже подтверждает данные после ClientHello!)
             var flow = _adaptive.GetFlowOrNull(key);
-            if (flow is { OutSeqDelta: not 0 })
+            if (flow is { OutSeqDelta: not 0, ClientHelloDesynced: true }
+                && (parsed.TcpFlags & TcpFlags.Syn) == 0
+                && PacketDesyncTransforms.SeqAfter(parsed.TcpAck, flow.InitialClientHelloSeq))
             {
-                PacketDesyncTransforms.AdjustTcpSeqAckInPlace(packet, in parsed, flow.OutSeqDelta, isOutbound: false);
+                PacketDesyncTransforms.AdjustTcpSeqAckInPlace(packet, in parsed, flow.OutSeqDelta, isOutbound: false, flow.InitialClientHelloSeq);
                 addr.TcpChecksum = true;
                 addr.IpChecksum = !parsed.IsIPv6;
             }
@@ -235,7 +238,10 @@ public sealed class NebulaPacketSession : IDisposable
         }
 
         var flowKey = new FlowKey(parsed.SrcIpv4, parsed.DstIpv4, parsed.SrcPort, parsed.DstPort, parsed.Protocol);
-        var flow = _adaptive.GetOrCreateFlow(flowKey);
+        // Новый исходящий TCP SYN всегда сбрасывает старое состояние потока (защита от переиспользования портов!)
+        var flow = (parsed.Protocol == L4Protocol.Tcp && (parsed.TcpFlags & (TcpFlags.Syn | TcpFlags.Ack)) == TcpFlags.Syn)
+            ? _adaptive.ResetFlow(flowKey)
+            : _adaptive.GetOrCreateFlow(flowKey);
         flow.OutPacketCount++;
 
         if (parsed.Protocol == L4Protocol.Tcp)
@@ -253,8 +259,14 @@ public sealed class NebulaPacketSession : IDisposable
         ref WinDivertAddress addr,
         NebulaAdaptiveController.FlowState flow)
     {
+        if ((parsed.TcpFlags & (TcpFlags.Fin | TcpFlags.Rst)) != 0)
+            flow.ClientClosed = true;
+
         // Если на этом потоке ранее был применён TLS Record Split (+5 байт), сдвигаем Seq всех последующих исходящих пакетов!
-        if (flow.OutSeqDelta != 0 && (parsed.TcpFlags & TcpFlags.Syn) == 0 && parsed.TcpSeq != flow.InitialClientHelloSeq)
+        if (flow.OutSeqDelta != 0
+            && flow.ClientHelloDesynced
+            && (parsed.TcpFlags & TcpFlags.Syn) == 0
+            && PacketDesyncTransforms.SeqAfter(parsed.TcpSeq, flow.InitialClientHelloSeq))
         {
             PacketDesyncTransforms.AdjustTcpSeqAckInPlace(packet, in parsed, flow.OutSeqDelta, isOutbound: true);
             addr.TcpChecksum = true;
@@ -350,10 +362,26 @@ public sealed class NebulaPacketSession : IDisposable
             return;
         }
 
-        var (recipe, recipeIdx) = _adaptive.SelectRecipe(hostKey);
-        flow.AppliedRecipeIndex = recipeIdx;
+        // Если на этом потоке уже был применён TLS Record Split (+5 байт), на ретрансмите сохраняем тот же рецепт,
+        // чтобы не сломать Seq/Ack выравнивание посреди соединения.
+        NativeDesyncRecipe recipe;
+        int recipeIdx;
+        if (flow.ClientHelloDesynced && flow.OutSeqDelta != 0)
+        {
+            recipeIdx = flow.AppliedRecipeIndex;
+            recipe = _adaptive.GetRecipeByIndex(recipeIdx);
+        }
+        else
+        {
+            (recipe, recipeIdx) = _adaptive.SelectRecipe(hostKey);
+            flow.AppliedRecipeIndex = recipeIdx;
+        }
 
-        var desyncPackets = PacketDesyncTransforms.BuildTcpDesyncPackets(packet, in parsed, in l7, recipe, out int seqDelta, flow.ServerTtl);
+        // Если мы видели SYN-ACK от сервера — доверяем его флагу TCP Timestamps; иначе проверяем наличие опции в пакете
+        bool serverConfirmedTs = flow.SawSynAck ? flow.ServerSawTimestamps : (parsed.TcpTimestampValOffset > 0);
+        var desyncPackets = PacketDesyncTransforms.BuildTcpDesyncPackets(
+            packet, in parsed, in l7, recipe, out int seqDelta, flow.ServerTtl, serverConfirmedTs);
+        flow.ClientHelloDesynced = true;
         if (seqDelta != 0 && flow.OutSeqDelta == 0)
             flow.OutSeqDelta = seqDelta;
 
@@ -494,8 +522,12 @@ public sealed class NebulaPacketSession : IDisposable
         if (udpOutTerms.Count > 0)
             branches.Add($"(outbound and udp and ({string.Join(" or ", udpOutTerms)}))");
 
+        const string inboundWebPorts = "tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 2053 or tcp.SrcPort == 2083 or tcp.SrcPort == 2087 or tcp.SrcPort == 2096 or tcp.SrcPort == 8443";
         if (needInboundForOrchestrator)
-            branches.Add("(inbound and tcp and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443))");
+            branches.Add($"(inbound and tcp and ({inboundWebPorts}))");
+        else
+            // В статическом режиме перехватываем только входящие SYN-ACK для точного определения ServerTtl и TCP Timestamps
+            branches.Add($"(inbound and tcp and tcp.Syn and tcp.Ack and ({inboundWebPorts}))");
 
         return $"!loopback and ({string.Join(" or ", branches)})";
     }

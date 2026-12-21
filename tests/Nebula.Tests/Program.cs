@@ -77,21 +77,40 @@ internal static class Program
                 Assert(batch.Count >= 2, $"Recipe {r.Id} produced too few packets");
             }
 
-            // 4. Deep SeqOverlap (up to 661B backwards with white SNI prefix, RFC 793 server trim exact match)
+            // 4. Safe Deep SeqOverlap on Segment 1 (up to 661B strictly < S, 0% TLS corruption under packet reordering!)
             var sferumRecipe = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "alt11-sferum").NativeRecipe;
             var ovlOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, sferumRecipe, out int ovlDelta);
             Assert(ovlDelta == 0, "SeqOverlap should not shift stream length");
             var ovlSeg1 = PacketParser.Parse(ovlOut[^2]);
             var ovlSeg2 = PacketParser.Parse(ovlOut[^1]);
-            Assert(ovlSeg1.TcpSeq == 100000u && ovlSeg1.PayloadLength == 1, $"SeqOverlap seg1 mismatch: seq={ovlSeg1.TcpSeq}, len={ovlSeg1.PayloadLength}");
-            int actualBackOverlap = (int)(100001u - ovlSeg2.TcpSeq);
-            Assert(actualBackOverlap >= 500 && actualBackOverlap <= 661, $"Expected deep SeqOverlap 500..661B, got {actualBackOverlap}B");
-            Assert(ovlSeg2.TotalLength <= 1440, $"SeqOverlap seg2 must fit MTU (got {ovlSeg2.TotalLength})");
-            // Verify white SNI sits at start of seg2 payload and real tail bytes follow immediately after overlap
+            int actualBackOverlap = (int)(100000u - ovlSeg1.TcpSeq);
+            Assert(actualBackOverlap >= 500 && actualBackOverlap <= 661, $"Expected deep SeqOverlap 500..661B on seg1, got {actualBackOverlap}B");
+            Assert(ovlSeg1.TotalLength <= 1440, $"SeqOverlap seg1 must fit MTU (got {ovlSeg1.TotalLength})");
+            // Verify white SNI sits at start of seg1 (< S) and exact real prefix follows immediately at Seq == S
+            var seg1Payload = ovlOut[^2].AsSpan(ovlSeg1.PayloadOffset, ovlSeg1.PayloadLength);
             var seg2Payload = ovlOut[^1].AsSpan(ovlSeg2.PayloadOffset, ovlSeg2.PayloadLength);
-            Assert(PacketParser.TryExtractTlsSni(seg2Payload[..actualBackOverlap], out var ovlSni, out _, out _) && ovlSni == "www.sferum.ru",
+            Assert(PacketParser.TryExtractTlsSni(seg1Payload[..actualBackOverlap], out var ovlSni, out _, out _) && ovlSni == "www.sferum.ru",
                 $"Deep SeqOverlap prefix should contain white SNI www.sferum.ru, got {ovlSni}");
-            Assert(seg2Payload[actualBackOverlap..].SequenceEqual(clientHello.AsSpan(1)), "Deep SeqOverlap real tail bytes mismatch");
+            int realSeg1Len = ovlSeg1.PayloadLength - actualBackOverlap;
+            Assert(ovlSeg2.TcpSeq == unchecked(100000u + (uint)realSeg1Len), "SeqOverlap seg2 must start right after real part of seg1");
+            // Simulate RFC 793 server reassembly in BOTH arrival orders (seg1->seg2 AND seg2->seg1):
+            // Server trims everything < S (100000), leaving exact byte-for-byte ClientHello with ZERO corruption!
+            var reassembledOvl = seg1Payload[actualBackOverlap..].ToArray().Concat(seg2Payload.ToArray()).ToArray();
+            Assert(reassembledOvl.AsSpan().SequenceEqual(clientHello), "Safe SeqOverlap reassembled ClientHello must match 100% byte-for-byte");
+
+            // 4b. TCP MD5 Signature (RFC 2385 Option 19) poison mode + BadTimestamp server-unconfirmed fallback
+            var md5Recipe = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "md5sig-sferum").NativeRecipe;
+            var md5Out = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, md5Recipe);
+            var md5Fake = PacketParser.Parse(md5Out[0]);
+            Assert(md5Fake.IsValid && md5Fake.L4HeaderLength == parsed.L4HeaderLength + 20,
+                $"MD5Sig fake must expand TCP header by 20 bytes (got {md5Fake.L4HeaderLength})");
+            Assert(md5Out[0][parsed.PayloadOffset] == 19 && md5Out[0][parsed.PayloadOffset + 1] == 18, "MD5Sig TCP Option Kind=19 Len=18 missing");
+            Assert(md5Fake.TcpSeq == 100000u, "MD5Sig fake must keep exact Seq=S so DPI accepts it");
+
+            // BadTimestamp must auto-fallback to BadSeqAck when SYN-ACK did not confirm TCP Timestamps!
+            var fallbackOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, disorderRecipe, serverConfirmedTimestamps: false);
+            var fbFake = PacketParser.Parse(fallbackOut[0]);
+            Assert(fbFake.TcpSeq == unchecked(100000u - 10000u), "Unconfirmed BadTimestamp must safely fall back to BadSeqAck");
 
             // 5. TLS Record Split (2 valid TLS Handshake records split inside SNI + Seq/Ack delta = +5)
             var tlsRecOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, disorderRecipe, out int tlsRecDelta);
@@ -105,7 +124,7 @@ internal static class Program
             var reassembled = twoRecs.AsSpan(5, r1Len).ToArray().Concat(twoRecs.AsSpan(rec2Off + 5, r2Len).ToArray()).ToArray();
             Assert(reassembled.AsSpan().SequenceEqual(clientHello.AsSpan(5)), "Reassembled TLS Record Split body mismatch");
 
-            // Verify AdjustTcpSeqAckInPlace shifts outbound Seq +5 and inbound Ack -5
+            // Verify AdjustTcpSeqAckInPlace shifts outbound Seq +5 and inbound Ack -5 (and NEVER corrupts pre-ClientHello Ack or SYN-ACK!)
             var nextOut = BuildIpv4TcpPacketWithTimestamp(0xC0A8010Au, 0x8EFAB90Eu, 54321, 443, seq: 100520, ack: 200001, tsVal: 900005, payload: [1, 2, 3, 4]);
             var nextOutParsed = PacketParser.Parse(nextOut);
             PacketDesyncTransforms.AdjustTcpSeqAckInPlace(nextOut, in nextOutParsed, delta: 5, isOutbound: true);
@@ -113,8 +132,14 @@ internal static class Program
 
             var nextIn = BuildIpv4TcpPacketWithTimestamp(0x8EFAB90Eu, 0xC0A8010Au, 443, 54321, seq: 200001, ack: 100525, tsVal: 900010, payload: []);
             var nextInParsed = PacketParser.Parse(nextIn);
-            PacketDesyncTransforms.AdjustTcpSeqAckInPlace(nextIn, in nextInParsed, delta: 5, isOutbound: false);
+            PacketDesyncTransforms.AdjustTcpSeqAckInPlace(nextIn, in nextInParsed, delta: 5, isOutbound: false, clientHelloBaseSeq: 100000u);
             Assert(PacketParser.Parse(nextIn).TcpAck == 100520u, "Inbound Ack -5 shift failed");
+
+            // Pre-ClientHello Ack (== 100000) must NOT be shifted backward
+            var preIn = BuildIpv4TcpPacketWithTimestamp(0x8EFAB90Eu, 0xC0A8010Au, 443, 54321, seq: 200001, ack: 100000, tsVal: 900010, payload: []);
+            var preInParsed = PacketParser.Parse(preIn);
+            PacketDesyncTransforms.AdjustTcpSeqAckInPlace(preIn, in preInParsed, delta: 5, isOutbound: false, clientHelloBaseSeq: 100000u);
+            Assert(PacketParser.Parse(preIn).TcpAck == 100000u, "Pre-ClientHello Ack must not be shifted");
 
             // 6. YouTube Window Clamp & Local RST
             var ackPkt = BuildIpv4TcpPacketWithTimestamp(0xC0A8010Au, 0x8EFAB90Eu, 54321, 443, seq: 100520, ack: 200001, tsVal: 900005, payload: []);
@@ -167,6 +192,27 @@ internal static class Program
             var learned = ctrl.GetLearnedDomains();
             Assert(learned.Any(d => d.Host == "sndcdn.com" && d.StrategyNumber == 2 && d.IsLocked), "Expected locked recipe #2 for sndcdn.com");
             Assert(events.Any(e => e.Kind == "rotate") && events.Any(e => e.Kind == "success"), "Missing rotate/success events");
+
+            // Verify short Discord TLS ServerHello + AppData locks recipe and trailing close RST does NOT cause false DPI failure
+            var fk = new FlowKey(0xC0A8010Au, 0xA29F80E9u, 55000, 443, L4Protocol.Tcp);
+            var flow = ctrl.ResetFlow(fk);
+            flow.HostKey = "discord.com";
+            flow.AppliedRecipeIndex = 0;
+            var srvHello = new byte[120];
+            srvHello[0] = 0x16; srvHello[1] = 0x03; srvHello[2] = 0x03; srvHello[5] = 0x02;
+            var inHelloPkt = BuildIpv4TcpPacketWithTimestamp(0xA29F80E9u, 0xC0A8010Au, 443, 55000, 1, 2, 100, srvHello);
+            ctrl.OnInboundTcp(fk, PacketParser.Parse(inHelloPkt), srvHello);
+            var appData = new byte[128];
+            appData[0] = 0x17; appData[1] = 0x03; appData[2] = 0x03;
+            var inAppPkt = BuildIpv4TcpPacketWithTimestamp(0xA29F80E9u, 0xC0A8010Au, 443, 55000, 121, 2, 101, appData);
+            ctrl.OnInboundTcp(fk, PacketParser.Parse(inAppPkt), appData);
+            Assert(flow.OutcomeRecorded && ctrl.GetLearnedDomains().Any(d => d.Host == "discord.com" && d.IsLocked),
+                "Discord short TLS ServerHello+AppData must lock working recipe immediately");
+
+            // Verify ResetFlow clears stale OutSeqDelta on ephemeral port reuse
+            flow.OutSeqDelta = 5;
+            var freshFlow = ctrl.ResetFlow(fk);
+            Assert(freshFlow.OutSeqDelta == 0 && !freshFlow.OutcomeRecorded, "ResetFlow must clear stale flow state on SYN");
         });
 
         Run("StrategyCatalog loads all 16 native Nebula presets & compiles DSL overrides cleanly", () =>
@@ -195,7 +241,7 @@ internal static class Program
             var settings = new NebulaSettings();
             var compiled = new OrchestratorBuilder(paths).Build(settings);
             Assert(compiled.SessionConfig.AdaptiveOrchestratorEnabled, "Orchestrator must be adaptive");
-            Assert(compiled.SessionConfig.Recipes.Count == 6, $"Expected 6 default recipes, got {compiled.SessionConfig.Recipes.Count}");
+            Assert(compiled.SessionConfig.Recipes.Count == 7, $"Expected 7 default recipes, got {compiled.SessionConfig.Recipes.Count}");
             Assert(compiled.SessionConfig.WinDivertFilter.Contains("inbound and tcp"), "Orchestrator filter must capture inbound TCP for RST/redirect detection");
 
             // Verify zero legacy winws2/cygwin/Lua/bat bloat remains

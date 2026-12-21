@@ -97,6 +97,7 @@ public sealed class OrchestratorSettings
     [
         "alt11-sferum",
         "google-disorder",
+        "md5sig-sferum",
         "hostfakesplit",
         "youtube-zero4",
         "badseq-no-ts",

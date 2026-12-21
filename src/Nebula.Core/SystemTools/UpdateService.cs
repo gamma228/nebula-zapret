@@ -170,7 +170,7 @@ public sealed class UpdateService
     }
 
     /// <summary>
-    /// Скачивает архив релиза, проверяет SHA-256, валидирует наличие Nebula.exe + winws2.exe,
+    /// Скачивает архив релиза, проверяет SHA-256, валидирует наличие Nebula.exe + драйвера WinDivert,
     /// готовит безопасный updater-скрипт (не трогающий config\nebula.json и *-user.txt) и запускает его.
     /// </summary>
     public async Task<(bool Ok, string Message)> DownloadAndApplyUpdateAsync(
