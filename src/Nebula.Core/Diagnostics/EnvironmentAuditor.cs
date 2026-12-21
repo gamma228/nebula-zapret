@@ -55,17 +55,15 @@ public sealed class EnvironmentAuditor
             ? new("admin", "Права администратора", CheckSeverity.Ok, "Приложение запущено с повышенными правами.")
             : new("admin", "Права администратора", CheckSeverity.Error, "Нет прав администратора — драйвер WinDivert не сможет запуститься.", "Перезапустите Nebula от имени администратора."));
 
-        // 2. Целостность движка Zapret 2
+        // 2. Целостность нативного движка Nebula (WinDivert 2.2)
         var missing = new List<string>();
-        if (!File.Exists(_paths.WinWs2Path)) missing.Add("winws2.exe");
-        if (!File.Exists(_paths.CygwinPath)) missing.Add("cygwin1.dll");
         if (!File.Exists(_paths.WinDivertDllPath)) missing.Add("WinDivert.dll");
         if (!File.Exists(_paths.WinDivertSysPath)) missing.Add("WinDivert64.sys");
-        if (!File.Exists(Path.Combine(_paths.LuaDir, "zapret-lib.lua"))) missing.Add("lua/zapret-lib.lua");
+        if (!File.Exists(Path.Combine(_paths.ListsDir, "list-general.txt"))) missing.Add("lists/list-general.txt");
 
         items.Add(missing.Count == 0
-            ? new("engine", "Файлы движка Zapret 2", CheckSeverity.Ok, "winws2.exe, WinDivert и Lua-модули на месте.")
-            : new("engine", "Файлы движка Zapret 2", CheckSeverity.Error, $"Отсутствуют файлы: {string.Join(", ", missing)}", "Проверьте антивирус (карантин) и добавьте папку Nebula в исключения."));
+            ? new("engine", "Драйвер WinDivert и списки Nebula", CheckSeverity.Ok, "Нативный движок встроен в Nebula.exe; WinDivert.dll, WinDivert64.sys и списки на месте.")
+            : new("engine", "Драйвер WinDivert и списки Nebula", CheckSeverity.Error, $"Отсутствуют файлы: {string.Join(", ", missing)}", "Проверьте антивирус (карантин) и добавьте папку Nebula в исключения."));
 
         // 3. Base Filtering Engine (BFE)
         var bfe = await SystemToolsService.RunProcessAsync("sc.exe", ["query", "BFE"], ct).ConfigureAwait(false);

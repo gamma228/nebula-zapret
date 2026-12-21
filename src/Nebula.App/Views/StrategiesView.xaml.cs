@@ -165,12 +165,12 @@ public partial class StrategiesView : System.Windows.Controls.UserControl
         {
             CustomNameBox.Text = _selected.Name;
             CustomDescBox.Text = _selected.Description;
-            ArgsLabel.Text = "Аргументы winws2.exe";
+            ArgsLabel.Text = "Параметры нативного пресета Nebula (DSL)";
             ArgsEditor.Text = _selected.RawArguments;
         }
         else
         {
-            ArgsLabel.Text = "Итоговая команда winws2.exe";
+            ArgsLabel.Text = "Конфигурация нативного движка Nebula Core";
             var compiled = _controller.Catalog.Compile(_selected, _controller.Settings);
             ArgsEditor.Text = compiled.CommandPreview;
         }
@@ -249,11 +249,11 @@ public partial class StrategiesView : System.Windows.Controls.UserControl
     {
         _creatingCustom = true;
         InspectorName.Text = "Новый пользовательский пресет";
-        InspectorDesc.Text = "Отредактируйте аргументы winws2.exe и нажмите «Сохранить пресет».";
+        InspectorDesc.Text = "Укажите параметры (poison=badts|badseq|lowttl|autottl|badsum, split=multisplit|disorder|seqoverlap|hostfakesplit, sni=..., repeats=6, ttl=4) и нажмите «Сохранить пресет».";
         CustomEditorFields.Visibility = Visibility.Visible;
         CustomNameBox.Text = name;
         CustomDescBox.Text = desc;
-        ArgsLabel.Text = "Аргументы winws2.exe";
+        ArgsLabel.Text = "Параметры нативного пресета Nebula (DSL)";
         ArgsEditor.IsReadOnly = false;
         ArgsEditor.Text = rawArgs;
         SaveCustomBtn.Visibility = Visibility.Visible;

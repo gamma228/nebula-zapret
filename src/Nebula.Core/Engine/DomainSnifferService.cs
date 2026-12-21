@@ -45,11 +45,22 @@ public sealed class DomainSnifferService
         _paths = paths;
     }
 
-    /// <summary>Подаётся каждая строка из журнала winws2 для пассивного сбора SNI.</summary>
+    /// <summary>Добавляет домен напрямую из нативного пакетного движка Nebula (TLS/HTTP/QUIC SNI).</summary>
+    public void IngestHost(string? rawHost)
+    {
+        if (string.IsNullOrWhiteSpace(rawHost))
+            return;
+
+        var host = NormalizeSniffedHost(rawHost);
+        if (host is not null)
+            RecordDomain(host, "Nebula SNI");
+    }
+
+    /// <summary>Подаётся строка журнала для пассивного сбора SNI.</summary>
     public void IngestLogLine(string line)
     {
         foreach (var domain in ExtractDomainsFromLogLine(line))
-            RecordDomain(domain, "winws2 SNI");
+            RecordDomain(domain, "Nebula SNI");
     }
 
     public static IReadOnlyList<string> ExtractDomainsFromLogLine(string? line)

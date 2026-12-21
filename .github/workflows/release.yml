@@ -47,15 +47,13 @@ jobs:
           Remove-Item "$stage/*.pdb" -Force -ErrorAction SilentlyContinue
           Copy-Item README.md, LICENSE, THIRD-PARTY.md, uninstall.cmd $stage -Force
 
-          # Гарантируем, что ВСЕ бинарники движка присутствуют на диске в папке engine/bin/
+          # Гарантируем, что драйвер WinDivert и списки присутствуют на диске в папке engine/
           $requiredFiles = @(
             "$stage/Nebula.exe",
-            "$stage/engine/bin/winws2.exe",
-            "$stage/engine/bin/cygwin1.dll",
             "$stage/engine/bin/WinDivert.dll",
             "$stage/engine/bin/WinDivert64.sys",
-            "$stage/engine/lua/nebula-core.lua",
-            "$stage/engine/lists/list-general.txt"
+            "$stage/engine/lists/list-general.txt",
+            "$stage/engine/lists/ipset-all.txt"
           )
           foreach ($req in $requiredFiles) {
             if (-not (Test-Path $req)) {
@@ -74,11 +72,10 @@ jobs:
             $entries = $zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }
             foreach ($expected in @(
               "Nebula/Nebula.exe",
-              "Nebula/engine/bin/winws2.exe",
-              "Nebula/engine/bin/cygwin1.dll",
               "Nebula/engine/bin/WinDivert.dll",
               "Nebula/engine/bin/WinDivert64.sys",
-              "Nebula/engine/lua/nebula-core.lua"
+              "Nebula/engine/lists/list-general.txt",
+              "Nebula/engine/lists/ipset-all.txt"
             )) {
               if ($entries -notcontains $expected) {
                 throw "CRITICAL RELEASE GATE FAILED: Missing entry inside ZIP: $expected"
@@ -94,16 +91,16 @@ jobs:
           @"
           # Nebula $ver
 
-          Портативная сборка для Windows 10 / 11 (x64, self-contained — .NET устанавливать не нужно). Собрано прозрачно в GitHub Actions CI из исходного кода этого тега.
+          Полностью собственный нативный клиент обхода DPI для Windows 10 / 11 (x64, self-contained — .NET устанавливать не нужно). Без ``winws2.exe``, без ``cygwin1.dll``, без Lua и сторонних скриптов — только наш пакетный движок **Nebula Core (.NET 9)** и подписанный драйвер ``WinDivert``.
 
           Распакуйте **весь архив целиком** (включая папку ``engine``) в локальную папку (например, ``C:\Nebula``) и запустите ``Nebula.exe``.
 
-          ## Возможности
-          - **Умный оркестратор Nebula (``nebula-core.lua``)** — раздельные Domain/IP профили, самообучающаяся ротация стратегий с группировкой 42 CDN-семейств (YouTube, Discord, SoundCloud, Roblox, Twitch, Cloudflare и др.) и быстрым RST.
-          - **Встроенный Telegram WS Proxy + QR-код** — второй независимый переключатель, нативный MTProto → WebSocket прокси, живой QR-код для телефона по Wi-Fi (с автоправилом Firewall), радар DC1–DC5, Domain Fronting и CF Fallback.
-          - **Радар доменов (Live SNI + DNS Sniffer)** — 12-секундный перехват новых CDN-доменов любой игры или сайта с добавлением в обход в 1 клик.
-          - **Мастер «Настроить за 1 клик» + Автообновление (SHA-256) + Код профиля ``NEBULA1:...``** — быстрая настройка окружения, обновление прямо из GitHub и обмен конфигом с друзьями одной строкой.
-          - **32 встроенных пресета + гибкий тюнинг + Центр DNS/DoH + Nebula Sentinel** — автоподбор по живым пробам, подмена Fake TLS/QUIC, тест скорости 7 DNS-провайдеров и автовосстановление после сна.
+          ## Возможности Nebula v3
+          - **100% нативный пакетный движок Nebula Core (.NET 9)** — прямой цикл WinDivert 2.2 с 16 МБ буфером ядра, динамическая генерация Fake TLS 1.3 и QUIC Initial в памяти (любой белый SNI на лету), ``MultiSplit``, ``Disorder``, ``SeqOverlap``, ``HostFakeSplit``, ``BadTimestamp / BadSeqAck / AutoTTL / LowTTL / BadChecksum``, YouTube 4K Window Clamp, нативная дешифровка QUIC Initial (RFC 9001 HKDF + AES-128-GCM) и мгновенные индексы доменов (Trie) и CIDR (~50 нс).
+          - **Встроенный C# Адаптивный Оркестратор** — сам отслеживает RST, ретрансмиты и HTTP-редиректы за микросекунды, группирует 42 CDN-семейства (YouTube, Discord, SoundCloud, Roblox, Twitch, Cloudflare и др.) и закрепляет лучший рецепт.
+          - **Встроенный Telegram WS Proxy + QR-код** — второй независимый переключатель, живой QR-код для телефона по Wi-Fi (с автоправилом Firewall), радар DC1–DC5, Domain Fronting и CF Fallback.
+          - **Радар доменов (SNI + DNS Sniffer)** — 12-секундный перехват новых CDN-доменов любой игры или сайта с добавлением в обход в 1 клик.
+          - **Мастер «Настроить за 1 клик» + Автообновление (SHA-256) + Код профиля ``NEBULA1:...`` + Центр DNS/DoH + Nebula Sentinel**.
 
           ## Контрольные суммы (SHA-256)
           ``````

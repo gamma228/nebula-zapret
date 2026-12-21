@@ -212,9 +212,10 @@ public sealed class UpdateService
                 : extractDir;
 
             if (!File.Exists(Path.Combine(payloadRoot, "Nebula.exe"))
-                || !File.Exists(Path.Combine(payloadRoot, "engine", "bin", "winws2.exe")))
+                || !File.Exists(Path.Combine(payloadRoot, "engine", "bin", "WinDivert.dll"))
+                || !File.Exists(Path.Combine(payloadRoot, "engine", "bin", "WinDivert64.sys")))
             {
-                return (false, "Архив обновления повреждён (отсутствует Nebula.exe или engine\\bin\\winws2.exe).");
+                return (false, "Архив обновления повреждён (отсутствует Nebula.exe или драйвер WinDivert).");
             }
 
             // Удаляем пользовательские шаблоны из staging, чтобы не затереть пользовательские списки!

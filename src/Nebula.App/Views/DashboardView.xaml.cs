@@ -297,7 +297,7 @@ public partial class DashboardView : System.Windows.Controls.UserControl
                 CoreAura.Opacity = 0.35;
                 PowerGlyph.Stroke = new SolidColorBrush(warn);
                 CoreStateText.Text = status.State == EngineState.Starting ? "Запуск…" : "Стоп…";
-                CoreSubText.Text = "winws2.exe";
+                CoreSubText.Text = "Nebula Core";
                 break;
 
             case EngineState.Faulted:
@@ -328,7 +328,10 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         if (st.State == EngineState.Running && st.StartedAt is { } started)
         {
             var span = DateTimeOffset.Now - started;
-            CoreSubText.Text = $"{(int)span.TotalHours:00}:{span.Minutes:00}:{span.Seconds:00}";
+            var m = _controller.Engine.GetPacketMetrics();
+            CoreSubText.Text = m.PacketsDesynced > 0
+                ? $"{(int)span.TotalHours:00}:{span.Minutes:00}:{span.Seconds:00} · {m.PacketsDesynced} pkt"
+                : $"{(int)span.TotalHours:00}:{span.Minutes:00}:{span.Seconds:00}";
         }
     }
 
@@ -517,7 +520,7 @@ public partial class DashboardView : System.Windows.Controls.UserControl
                 TgStatusDot.Fill = mutedBrush;
                 TgStatusChipText.Text = $"Выключен · :{_controller.Settings.TelegramProxy.Port}";
                 TgStatusChipText.Foreground = secondaryBrush;
-                TgProxySubText.Text = "Независимый локальный MTProto → WebSocket прокси для Telegram (работает отдельно или вместе с Zapret 2)";
+                TgProxySubText.Text = "Независимый локальный MTProto → WebSocket прокси для Telegram (работает отдельно или вместе с Nebula Core)";
                 break;
         }
     }

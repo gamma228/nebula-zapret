@@ -177,13 +177,13 @@
             <!-- About & Licenses -->
             <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                    <TextBlock x:Name="AboutTitleText" Text="О программе Nebula 2.4" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
-                    <TextBlock Text="Свободный настольный клиент для обхода DPI на базе Zapret 2 и встроенный Telegram WS Proxy (MIT). Без телеметрии, без скрытых фоновых служб — только локальное управление winws2.exe, списками и сетевыми инструментами."
+                    <TextBlock x:Name="AboutTitleText" Text="О программе Nebula 3.0" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
+                    <TextBlock Text="Полностью собственный настольный клиент обхода DPI на базе нативного пакетного движка Nebula Core (.NET 9) и встроенного Telegram WS Proxy (MIT). Без Cygwin, без Lua, без сторонних exe — один процесс с максимальной производительностью."
                                FontSize="12.5"
                                Foreground="{DynamicResource InkSecondaryBrush}"
                                TextWrapping="Wrap"
                                Margin="0,0,0,8" />
-                    <TextBlock Text="Используемые открытые компоненты: bol-van/zapret2 (MIT), Flowseal/zapret-discord-youtube (MIT), Flowseal/tg-ws-proxy (MIT), basil00/WinDivert (LGPLv3/GPLv2). Вдохновлено RixyPow/netzapret (MIT)."
+                    <TextBlock Text="Единственный сторонний системный компонент: WinDivert 2.2 (LGPLv3/GPLv2, basil00) — официальный WHQL-подписанный драйвер перехвата пакетов ядра Windows."
                                FontSize="12"
                                Foreground="{DynamicResource InkMutedBrush}"
                                TextWrapping="Wrap" />

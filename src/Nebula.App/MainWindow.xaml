@@ -46,7 +46,7 @@
                         </Grid>
                         <TextBlock Text="Nebula" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
                         <Border Background="{DynamicResource AccentSubtleBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="Zapret 2 · Smart" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+                            <TextBlock Text="Native Core · v3" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
                         </Border>
                     </StackPanel>
 
@@ -201,7 +201,7 @@
                                 <TextBlock x:Name="RailStrategyName" Text="Умный оркестратор" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,6" />
                                 <Grid>
                                     <TextBlock x:Name="RailUptimeText" Text="00:00:00" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
-                                    <TextBlock Text="v2.4" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Right" />
+                                    <TextBlock Text="v3.0" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Right" />
                                 </Grid>
                             </StackPanel>
                         </Border>

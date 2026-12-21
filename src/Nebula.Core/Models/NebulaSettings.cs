@@ -66,7 +66,7 @@ public enum NebulaTheme
     Graphite
 }
 
-/// <summary>Настройки умного адаптивного оркестратора Nebula (nebula-core.lua).</summary>
+/// <summary>Настройки умного адаптивного оркестратора Nebula v3.0.</summary>
 public sealed class OrchestratorSettings
 {
     /// <summary>Умная группировка CDN-субдоменов (googlevideo, ytimg, discord, twitch, steam и др.).</summary>
@@ -119,10 +119,10 @@ public sealed class BypassTuningSettings
     /// <summary>Режим обработки QUIC (UDP 443).</summary>
     public QuicBypassMode QuicMode { get; set; } = QuicBypassMode.UpgradeV2;
 
-    /// <summary>Включить --debug=1 для winws2.exe.</summary>
+    /// <summary>Включить подробный отладочный журнал движка Nebula.</summary>
     public bool EnableDebugLog { get; set; } = false;
 
-    /// <summary>Произвольные дополнительные аргументы winws2.exe (для опытных пользователей).</summary>
+    /// <summary>Дополнительные параметры переопределения (например: poison=badseq split=disorder sni=max.ru ttl=4).</summary>
     public string ExtraArguments { get; set; } = string.Empty;
 }
 
@@ -230,21 +230,17 @@ public sealed class NebulaSettings
     public List<CustomStrategyDefinition> CustomStrategies { get; set; } = [];
 }
 
-/// <summary>Централизованные пути приложения и движка Zapret 2.</summary>
+/// <summary>Централизованные пути приложения и драйвера WinDivert.</summary>
 public sealed class NebulaPaths
 {
     public string AppRoot { get; }
     public string EngineRoot { get; }
     public string BinDir => Path.Combine(EngineRoot, "bin");
-    public string LuaDir => Path.Combine(EngineRoot, "lua");
     public string ListsDir => Path.Combine(EngineRoot, "lists");
-    public string StrategiesDir => Path.Combine(EngineRoot, "strategies");
     public string TargetsFile => Path.Combine(EngineRoot, "targets.txt");
     public string ConfigDir => Path.Combine(AppRoot, "config");
     public string LogsDir => Path.Combine(AppRoot, "logs");
     public string SettingsPath => Path.Combine(ConfigDir, "nebula.json");
-    public string WinWs2Path => Path.Combine(BinDir, "winws2.exe");
-    public string CygwinPath => Path.Combine(BinDir, "cygwin1.dll");
     public string WinDivertDllPath => Path.Combine(BinDir, "WinDivert.dll");
     public string WinDivertSysPath => Path.Combine(BinDir, "WinDivert64.sys");
 

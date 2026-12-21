@@ -48,7 +48,7 @@ public partial class LogsView : System.Windows.Controls.UserControl
         int mode = FilterCombo.SelectedIndex;
         if (mode == 1 && !entry.Source.Equals("Nebula", StringComparison.OrdinalIgnoreCase) && !entry.Source.Equals("System", StringComparison.OrdinalIgnoreCase))
             return false;
-        if (mode == 2 && !entry.Source.Equals("winws2", StringComparison.OrdinalIgnoreCase))
+        if (mode == 2 && !entry.Source.Equals("NebulaEngine", StringComparison.OrdinalIgnoreCase) && !entry.Source.Equals("Orchestrator", StringComparison.OrdinalIgnoreCase))
             return false;
         if (mode == 3 && entry.Level is not (LogLevel.Warning or LogLevel.Error))
             return false;

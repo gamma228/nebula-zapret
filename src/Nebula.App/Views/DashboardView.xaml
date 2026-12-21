@@ -12,7 +12,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                     <TextBlock Text="Главная" Style="{StaticResource PageTitleStyle}" />
-                    <TextBlock Text="Умный обход блокировок на движке Zapret 2 и встроенный Telegram WS Proxy" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    <TextBlock Text="Нативный пакетный движок Nebula Core v3 (.NET 9) и встроенный Telegram WS Proxy" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="AutoFixBtn" Content="Настроить за 1 клик" Style="{StaticResource PrimaryButton}" Padding="13,7" Margin="0,0,8,0" Click="OnAutoFixWizardClick" />
@@ -126,7 +126,7 @@
                                     Cursor="Hand"
                                     MouseLeftButtonUp="OnSelectPresetMode">
                                 <StackPanel>
-                                    <TextBlock Text="Выбранный пресет (32)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Выбранный пресет (16)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock Text="Ручной выбор конкретной стратегии" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </Border>
@@ -247,7 +247,7 @@
                             </Border>
                         </StackPanel>
                         <TextBlock x:Name="TgProxySubText"
-                                   Text="Независимый локальный MTProto → WebSocket прокси для Telegram (работает отдельно или вместе с Zapret 2)"
+                                   Text="Независимый локальный MTProto → WebSocket прокси для Telegram (работает отдельно или вместе с Nebula Core)"
                                    FontSize="12"
                                    Foreground="{DynamicResource InkSecondaryBrush}"
                                    Margin="0,3,0,0"

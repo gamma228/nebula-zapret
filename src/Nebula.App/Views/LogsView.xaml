@@ -12,7 +12,7 @@
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel>
                 <TextBlock Text="Журнал работы" Style="{StaticResource PageTitleStyle}" />
-                <TextBlock Text="Живой вывод winws2.exe и системных событий Nebula" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" />
+                <TextBlock Text="Живой вывод нативного движка Nebula Core, оркестратора, Telegram Proxy и системных событий" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button Content="Копировать" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnCopyClick" />
@@ -32,7 +32,7 @@
             <ComboBox x:Name="FilterCombo" Grid.Column="0" Width="170" Style="{StaticResource NebulaComboBox}" SelectionChanged="OnFilterChanged">
                 <ComboBoxItem Content="Все записи" IsSelected="True" />
                 <ComboBoxItem Content="Только Nebula" />
-                <ComboBoxItem Content="Только winws2" />
+                <ComboBoxItem Content="Только движок Nebula" />
                 <ComboBoxItem Content="Ошибки и предупреждения" />
             </ComboBox>
 

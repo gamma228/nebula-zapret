@@ -1,0 +1,363 @@
+using System.Collections.Concurrent;
+using Nebula.Core.Engine;
+using Nebula.Core.Models;
+
+namespace Nebula.Core.PacketEngine;
+
+/// <summary>Живые метрики нативного пакетного движка Nebula v3.0.</summary>
+public readonly record struct PacketEngineMetrics(
+    long PacketsProcessed,
+    long PacketsDesynced,
+    long FakePacketsInjected,
+    long RetransmitsDetected,
+    long RstsDetected,
+    long RedirectsDetected,
+    long RotationsCount,
+    int ActiveFlows,
+    int LearnedDomainsCount);
+
+/// <summary>
+/// Ключ активного сетевого соединения (5-tuple, нормализованный в направлении клиент → сервер).
+/// </summary>
+public readonly record struct FlowKey(uint ClientIp, uint ServerIp, ushort ClientPort, ushort ServerPort, L4Protocol Protocol);
+
+/// <summary>
+/// Встроенный C# Адаптивный Оркестратор Nebula v3.0 (работает прямо в памяти без Lua и stdout-парсинга):
+/// - Группирует 42 крупных CDN-семейства (YouTube, Discord, SoundCloud, Roblox, Cloudflare, Fastly, Twitch и др.);
+/// - Ведёт адаптивный рейтинг (score) рецептов на каждое семейство доменов;
+/// - Детектирует сбои ТСПУ (входящий RST, HTTP-редирект провайдера, ретрансмиты ClientHello, тихий UDP-дроп);
+/// - Закрепляет рабочий рецепт (LOCK) при получении данных от сервера и мгновенно переключает (ROTATE) при сбое.
+/// </summary>
+public sealed class NebulaAdaptiveController
+{
+    private const int MaxTrackedFlows = 16384;
+
+    private static readonly string[] CdnFamilies =
+    [
+        "googlevideo.com", "ytimg.com", "ggpht.com", "youtube.com", "youtubei.googleapis.com",
+        "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com",
+        "cloudflare.com", "cloudflare.net", "cdnjs.cloudflare.com", "r2.cloudflarestorage.com", "r2.dev",
+        "cloudfront.net", "fastly.net",
+        "ttvnw.net", "jtvnw.net", "twitch.tv",
+        "steamstatic.com", "steamcontent.com", "steampowered.com", "steamcommunity.com",
+        "rbxcdn.com", "roblox.com", "rbxtrk.com", "rbxinfra.net",
+        "vrchat.com", "vrchat.cloud",
+        "cdninstagram.com", "instagram.com", "twimg.com",
+        "spotify.com", "scdn.co", "spotifycdn.com",
+        "soundcloud.com", "sndcdn.com", "soundcloud.cloud",
+        "oaiusercontent.com", "oaistatic.com", "githubusercontent.com"
+    ];
+
+    private sealed class HostRecord
+    {
+        public int CurrentIndex;
+        public int[] Scores;
+        public int FailureCount;
+        public DateTimeOffset WindowStart;
+        public bool IsLocked;
+        public DateTimeOffset UpdatedAt;
+
+        public HostRecord(int recipeCount)
+        {
+            Scores = new int[recipeCount];
+            WindowStart = DateTimeOffset.UtcNow;
+            UpdatedAt = DateTimeOffset.UtcNow;
+        }
+    }
+
+    public sealed class FlowState
+    {
+        public string? HostKey;
+        public string? RawHost;
+        public bool IsYoutubeMedia;
+        public byte? ServerTtl;
+        public int OutPacketCount;
+        public uint InitialClientHelloSeq;
+        public int ClientHelloRetransmits;
+        public long ServerPayloadBytes;
+        public bool OutcomeRecorded;
+        public int AppliedRecipeIndex;
+        public DateTimeOffset LastActivity;
+    }
+
+    private readonly IReadOnlyList<NativeDesyncRecipe> _recipes;
+    private readonly bool _adaptiveEnabled;
+    private readonly bool _cdnGrouping;
+    private readonly int _failsThreshold;
+    private readonly TimeSpan _window;
+    private readonly int _retransThreshold;
+    private readonly Action<OrchestratorEvent> _emitEvent;
+
+    private readonly ConcurrentDictionary<string, HostRecord> _hosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<FlowKey, FlowState> _flows = new();
+
+    private long _retransmitsDetected;
+    private long _rstsDetected;
+    private long _redirectsDetected;
+    private long _rotationsCount;
+
+    public NebulaAdaptiveController(
+        IReadOnlyList<NativeDesyncRecipe> recipes,
+        OrchestratorSettings settings,
+        bool adaptiveEnabled,
+        Action<OrchestratorEvent> emitEvent)
+    {
+        _recipes = recipes.Count > 0 ? recipes : throw new ArgumentException("At least one recipe required.", nameof(recipes));
+        _adaptiveEnabled = adaptiveEnabled && recipes.Count > 1;
+        _cdnGrouping = settings.EnableSmartCdnGrouping;
+        _failsThreshold = Math.Clamp(settings.FailsThreshold, 1, 10);
+        _window = TimeSpan.FromSeconds(Math.Clamp(settings.WindowSeconds, 15, 300));
+        _retransThreshold = Math.Clamp(settings.RetransThreshold, 1, 6);
+        _emitEvent = emitEvent;
+    }
+
+    public int ActiveFlowCount => _flows.Count;
+    public int LearnedDomainCount => _hosts.Count;
+    public long RetransmitsDetected => Interlocked.Read(ref _retransmitsDetected);
+    public long RstsDetected => Interlocked.Read(ref _rstsDetected);
+    public long RedirectsDetected => Interlocked.Read(ref _redirectsDetected);
+    public long RotationsCount => Interlocked.Read(ref _rotationsCount);
+
+    public string NormalizeHostKey(string? rawHost, uint fallbackDstIp)
+    {
+        if (string.IsNullOrWhiteSpace(rawHost))
+            return FormatIpv4(fallbackDstIp);
+
+        var lower = rawHost.Trim().TrimEnd('.').ToLowerInvariant();
+        if (!_cdnGrouping)
+            return lower;
+
+        foreach (var family in CdnFamilies)
+        {
+            if (lower.Equals(family, StringComparison.Ordinal))
+                return family;
+
+            if (lower.Length > family.Length + 1
+                && lower.EndsWith(family, StringComparison.Ordinal)
+                && lower[lower.Length - family.Length - 1] == '.')
+            {
+                return family;
+            }
+        }
+
+        return lower;
+    }
+
+    public FlowState GetOrCreateFlow(FlowKey key)
+    {
+        if (_flows.Count > MaxTrackedFlows)
+            CleanupStaleFlows();
+
+        var state = _flows.GetOrAdd(key, _ => new FlowState { LastActivity = DateTimeOffset.UtcNow });
+        state.LastActivity = DateTimeOffset.UtcNow;
+        return state;
+    }
+
+    /// <summary>Выбирает текущий активный рецепт для указанного хоста/CDN.</summary>
+    public (NativeDesyncRecipe Recipe, int Index) SelectRecipe(string hostKey)
+    {
+        if (!_adaptiveEnabled)
+            return (_recipes[0], 0);
+
+        bool created = false;
+        var rec = _hosts.GetOrAdd(hostKey, _ =>
+        {
+            created = true;
+            return new HostRecord(_recipes.Count);
+        });
+
+        if (created)
+            _emitEvent(new OrchestratorEvent(DateTimeOffset.Now, "init", $"{hostKey} → старт с рецепта #1 ({_recipes[0].Name})", hostKey, 1));
+
+        int idx = Math.Clamp(rec.CurrentIndex, 0, _recipes.Count - 1);
+        return (_recipes[idx], idx);
+    }
+
+    /// <summary>Регистрирует исходящий ClientHello/HTTP и проверяет, не является ли он ретрансмитом (тихий дроп ТСПУ).</summary>
+    public bool RecordClientHelloAndCheckRetransmit(FlowState flow, uint tcpSeq, string hostKey)
+    {
+        if (flow.InitialClientHelloSeq == 0)
+        {
+            flow.InitialClientHelloSeq = tcpSeq;
+            flow.ClientHelloRetransmits = 0;
+            return false;
+        }
+
+        if (flow.InitialClientHelloSeq == tcpSeq && flow.ServerPayloadBytes == 0)
+        {
+            flow.ClientHelloRetransmits++;
+            if (flow.ClientHelloRetransmits >= _retransThreshold && !flow.OutcomeRecorded)
+            {
+                flow.OutcomeRecorded = true;
+                Interlocked.Increment(ref _retransmitsDetected);
+                RecordFailure(hostKey, flow.AppliedRecipeIndex, "тихий дроп (ретрансмиты ClientHello)");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Обрабатывает входящий TCP-пакет от сервера (SYN-ACK TTL, DPI RST, HTTP-редирект, успешные данные).</summary>
+    public void OnInboundTcp(FlowKey key, in ParsedIpPacket parsed, ReadOnlySpan<byte> payload)
+    {
+        if (!_flows.TryGetValue(key, out var flow))
+            return;
+
+        flow.LastActivity = DateTimeOffset.UtcNow;
+
+        if ((parsed.TcpFlags & (TcpFlags.Syn | TcpFlags.Ack)) == (TcpFlags.Syn | TcpFlags.Ack))
+            flow.ServerTtl = parsed.Ttl;
+
+        if (flow.HostKey is null || flow.OutcomeRecorded)
+            return;
+
+        // 1. Входящий RST на старте соединения -> признак блокировки ТСПУ
+        if ((parsed.TcpFlags & TcpFlags.Rst) != 0 && flow.ServerPayloadBytes < 4096)
+        {
+            flow.OutcomeRecorded = true;
+            Interlocked.Increment(ref _rstsDetected);
+            RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, "DPI TCP RST");
+            return;
+        }
+
+        // 2. Входящий HTTP-редирект на страницу-заглушку провайдера
+        if (parsed.PayloadLength >= 12)
+        {
+            var l7 = PacketParser.InspectL7(L4Protocol.Tcp, payload);
+            if (l7.Kind == L7PayloadKind.HttpResponse && l7.HttpStatusCode is 301 or 302 or 307
+                && !string.IsNullOrWhiteSpace(l7.HttpLocation)
+                && !string.IsNullOrWhiteSpace(flow.RawHost)
+                && !l7.HttpLocation.Contains(flow.RawHost, StringComparison.OrdinalIgnoreCase))
+            {
+                flow.OutcomeRecorded = true;
+                Interlocked.Increment(ref _redirectsDetected);
+                RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, $"DPI HTTP {l7.HttpStatusCode} редирект");
+                return;
+            }
+        }
+
+        // 3. Сервер прислал >= 3072 байт полезных данных без RST -> рецепт работает!
+        if (parsed.PayloadLength > 0)
+        {
+            flow.ServerPayloadBytes += parsed.PayloadLength;
+            if (flow.ServerPayloadBytes >= 3072)
+            {
+                flow.OutcomeRecorded = true;
+                RecordSuccess(flow.HostKey, flow.AppliedRecipeIndex);
+            }
+        }
+    }
+
+    public void RecordFailure(string hostKey, int failedIndex, string reason)
+    {
+        if (!_adaptiveEnabled || string.IsNullOrWhiteSpace(hostKey))
+            return;
+
+        var rec = _hosts.GetOrAdd(hostKey, _ => new HostRecord(_recipes.Count));
+        lock (rec)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (now - rec.WindowStart > _window)
+            {
+                rec.WindowStart = now;
+                rec.FailureCount = 0;
+            }
+
+            rec.FailureCount++;
+            rec.UpdatedAt = now;
+
+            if (rec.FailureCount < _failsThreshold)
+                return;
+
+            rec.FailureCount = 0;
+            rec.WindowStart = now;
+            rec.IsLocked = false;
+
+            int cur = Math.Clamp(failedIndex, 0, _recipes.Count - 1);
+            rec.Scores[cur] = Math.Max(-20, rec.Scores[cur] - 2);
+
+            // Выбираем следующий лучший рецепт по адаптивному скорингу
+            int bestIdx = (cur + 1) % _recipes.Count;
+            int bestScore = int.MinValue;
+            for (int step = 1; step < _recipes.Count; step++)
+            {
+                int cand = (cur + step) % _recipes.Count;
+                if (rec.Scores[cand] > bestScore)
+                {
+                    bestScore = rec.Scores[cand];
+                    bestIdx = cand;
+                }
+            }
+
+            rec.CurrentIndex = bestIdx;
+            Interlocked.Increment(ref _rotationsCount);
+            _emitEvent(new OrchestratorEvent(
+                DateTimeOffset.Now,
+                "rotate",
+                $"{hostKey} → рецепт #{bestIdx + 1} ({_recipes[bestIdx].Name}) [{reason}]",
+                hostKey,
+                bestIdx + 1));
+        }
+    }
+
+    public void RecordSuccess(string hostKey, int recipeIndex)
+    {
+        if (!_adaptiveEnabled || string.IsNullOrWhiteSpace(hostKey))
+            return;
+
+        var rec = _hosts.GetOrAdd(hostKey, _ => new HostRecord(_recipes.Count));
+        lock (rec)
+        {
+            int idx = Math.Clamp(recipeIndex, 0, _recipes.Count - 1);
+            rec.Scores[idx] = Math.Min(10, rec.Scores[idx] + 1);
+            rec.FailureCount = 0;
+            rec.UpdatedAt = DateTimeOffset.UtcNow;
+
+            if (!rec.IsLocked || rec.CurrentIndex != idx)
+            {
+                rec.CurrentIndex = idx;
+                rec.IsLocked = true;
+                _emitEvent(new OrchestratorEvent(
+                    DateTimeOffset.Now,
+                    "success",
+                    $"{hostKey} → закреплён рецепт #{idx + 1} ({_recipes[idx].Name})",
+                    hostKey,
+                    idx + 1));
+            }
+        }
+    }
+
+    public IReadOnlyList<LearnedDomainEntry> GetLearnedDomains()
+    {
+        var list = new List<LearnedDomainEntry>(_hosts.Count);
+        foreach (var (host, rec) in _hosts)
+        {
+            lock (rec)
+            {
+                list.Add(new LearnedDomainEntry(host, rec.CurrentIndex + 1, rec.IsLocked, rec.UpdatedAt));
+            }
+        }
+
+        return list.OrderByDescending(x => x.UpdatedAt).ToList();
+    }
+
+    public void Clear()
+    {
+        _hosts.Clear();
+        _flows.Clear();
+    }
+
+    public void CleanupStaleFlows()
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddSeconds(-90);
+        foreach (var (k, v) in _flows)
+        {
+            if (v.LastActivity < cutoff)
+                _flows.TryRemove(k, out _);
+        }
+    }
+
+    private static string FormatIpv4(uint ip) =>
+        $"{(ip >> 24) & 0xFF}.{(ip >> 16) & 0xFF}.{(ip >> 8) & 0xFF}.{ip & 0xFF}";
+}

@@ -70,7 +70,7 @@
                     <Grid Margin="0,0,0,12">
                         <StackPanel>
                             <TextBlock Text="Аудит системы и конфликтов" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock Text="Проверка прав, файлов Zapret 2, службы BFE, TCP Timestamps, DoH в браузерах и сторонних служб" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                            <TextBlock Text="Проверка прав, драйвера WinDivert, службы BFE, TCP Timestamps, DoH в браузерах и сторонних служб" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Button Content="Включить TCP Timestamps" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnEnableTcpTimestampsClick" />

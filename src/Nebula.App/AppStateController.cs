@@ -49,11 +49,7 @@ public sealed class AppStateController : IDisposable
         Sentinel.RecoveryTriggered += msg => NotifyToast(msg);
         Lists = new DomainListsManager(paths);
         Sniffer = new DomainSnifferService(paths);
-        Engine.LogAdded += entry =>
-        {
-            if (entry.Source.Equals("winws2", StringComparison.OrdinalIgnoreCase))
-                Sniffer.IngestLogLine(entry.Message);
-        };
+        Engine.SniObserved += host => Sniffer.IngestHost(host);
         Probe = new NetworkProbeService();
         Auditor = new EnvironmentAuditor(paths);
         Updater = new UpdateService();

@@ -1,0 +1,538 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
+using Nebula.Core.Engine;
+using Nebula.Core.Models;
+
+namespace Nebula.Core.PacketEngine;
+
+/// <summary>Конфигурация запущенной сессии нативного движка Nebula Packet Engine v3.0.</summary>
+public sealed record NativeEngineSessionConfig(
+    string DisplayName,
+    string WinDivertFilter,
+    IReadOnlyList<NativeDesyncRecipe> Recipes,
+    bool AdaptiveOrchestratorEnabled,
+    OrchestratorSettings OrchestratorSettings,
+    YoutubeWsMode YoutubeWsMode,
+    QuicBypassMode QuicMode,
+    GameFilterMode GameFilterMode,
+    (int Min, int Max)[] GameTcpRanges,
+    (int Min, int Max)[] GameUdpRanges,
+    bool DedicatedDiscordVoice,
+    bool VerboseLog);
+
+/// <summary>
+/// Нативный высокоскоростной пакетный цикл Nebula v3.0 поверх WinDivert 2.2.
+/// Работает в выделенном потоке внутри процесса Nebula.exe (без дочерних процессов, Cygwin и Lua).
+/// </summary>
+public sealed class NebulaPacketSession : IDisposable
+{
+    private const int PacketBufferSize = 65536;
+    private static readonly IntPtr InvalidHandle = new(-1);
+
+    private readonly NativeEngineSessionConfig _config;
+    private readonly DomainSuffixTrie _bypassDomains;
+    private readonly DomainSuffixTrie _googleDomains;
+    private readonly DomainSuffixTrie _excludeDomains;
+    private readonly Ipv4RangeIndex _bypassIps;
+    private readonly Ipv4RangeIndex _excludeIps;
+    private readonly NebulaAdaptiveController _adaptive;
+    private readonly Action<LogLevel, string, string> _log;
+    private readonly Action<string>? _onSniObserved;
+
+    private IntPtr _handle = InvalidHandle;
+    private Thread? _workerThread;
+    private volatile bool _stopRequested;
+    private volatile bool _disposed;
+
+    private long _packetsProcessed;
+    private long _packetsDesynced;
+    private long _fakePacketsInjected;
+
+    public string? FaultError { get; private set; }
+    public event Action<string>? Faulted;
+
+    public NebulaPacketSession(
+        NativeEngineSessionConfig config,
+        DomainSuffixTrie bypassDomains,
+        DomainSuffixTrie googleDomains,
+        DomainSuffixTrie excludeDomains,
+        Ipv4RangeIndex bypassIps,
+        Ipv4RangeIndex excludeIps,
+        Action<LogLevel, string, string> log,
+        Action<OrchestratorEvent> onOrchestratorEvent,
+        Action<string>? onSniObserved = null)
+    {
+        _config = config;
+        _bypassDomains = bypassDomains;
+        _googleDomains = googleDomains;
+        _excludeDomains = excludeDomains;
+        _bypassIps = bypassIps;
+        _excludeIps = excludeIps;
+        _log = log;
+        _onSniObserved = onSniObserved;
+        _adaptive = new NebulaAdaptiveController(
+            config.Recipes,
+            config.OrchestratorSettings,
+            config.AdaptiveOrchestratorEnabled,
+            onOrchestratorEvent);
+    }
+
+    public PacketEngineMetrics GetMetrics() => new(
+        Interlocked.Read(ref _packetsProcessed),
+        Interlocked.Read(ref _packetsDesynced),
+        Interlocked.Read(ref _fakePacketsInjected),
+        _adaptive.RetransmitsDetected,
+        _adaptive.RstsDetected,
+        _adaptive.RedirectsDetected,
+        _adaptive.RotationsCount,
+        _adaptive.ActiveFlowCount,
+        _adaptive.LearnedDomainCount);
+
+    public IReadOnlyList<LearnedDomainEntry> GetLearnedDomains() => _adaptive.GetLearnedDomains();
+
+    public void ClearOrchestratorState() => _adaptive.Clear();
+
+    public (bool Ok, string Message) Start(string winDivertDllPath)
+    {
+        try
+        {
+            WinDivertNative.EnsureLoaded(winDivertDllPath);
+            _handle = WinDivertNative.Open(_config.WinDivertFilter, WinDivertLayer.Network, priority: 0, flags: 0);
+            if (_handle == InvalidHandle || _handle == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                return (false, DescribeWinDivertError(err));
+            }
+
+            // Расширяем буферы ядра WinDivert для нулевых потерь на 4K видео и играх
+            WinDivertNative.SetParam(_handle, WinDivertParam.QueueLength, 8192);
+            WinDivertNative.SetParam(_handle, WinDivertParam.QueueTime, 2000);
+            WinDivertNative.SetParam(_handle, WinDivertParam.QueueSize, 16 * 1024 * 1024);
+
+            _stopRequested = false;
+            _workerThread = new Thread(PacketLoop)
+            {
+                Name = "NebulaPacketEngine",
+                IsBackground = true,
+                Priority = ThreadPriority.AboveNormal
+            };
+            _workerThread.Start();
+
+            return (true, $"Nebula Native Engine запущен ({_config.DisplayName}).");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Ошибка запуска Nebula Native Engine: {ex.GetBaseException().Message}");
+        }
+    }
+
+    public void Stop()
+    {
+        _stopRequested = true;
+        var handle = Interlocked.Exchange(ref _handle, InvalidHandle);
+        if (handle != InvalidHandle && handle != IntPtr.Zero)
+        {
+            try { WinDivertNative.Shutdown(handle, WinDivertShutdown.Both); } catch { }
+            try { WinDivertNative.Close(handle); } catch { }
+        }
+
+        if (_workerThread is { IsAlive: true })
+            _workerThread.Join(TimeSpan.FromSeconds(2));
+    }
+
+    private void PacketLoop()
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(PacketBufferSize);
+        try
+        {
+            while (!_stopRequested)
+            {
+                var handle = _handle;
+                if (handle == InvalidHandle || handle == IntPtr.Zero)
+                    break;
+
+                if (!WinDivertNative.Recv(handle, buffer, out uint readLen, out var addr))
+                {
+                    if (_stopRequested)
+                        break;
+
+                    int winErr = Marshal.GetLastWin32Error();
+                    if (winErr is 995 or 6 or 1) // ERROR_OPERATION_ABORTED / INVALID_HANDLE
+                        break;
+
+                    FaultError = DescribeWinDivertError(winErr);
+                    _log(LogLevel.Error, "NebulaEngine", $"Сбой WinDivertRecv: {FaultError}");
+                    Faulted?.Invoke(FaultError);
+                    break;
+                }
+
+                if (readLen < 20)
+                    continue;
+
+                Interlocked.Increment(ref _packetsProcessed);
+                ProcessSinglePacket(handle, buffer.AsSpan(0, (int)readLen), ref addr);
+            }
+        }
+        catch (Exception ex) when (!_stopRequested)
+        {
+            FaultError = ex.GetBaseException().Message;
+            _log(LogLevel.Error, "NebulaEngine", $"Критическая ошибка пакетного цикла: {FaultError}");
+            Faulted?.Invoke(FaultError);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private void ProcessSinglePacket(IntPtr handle, Span<byte> packet, ref WinDivertAddress addr)
+    {
+        var parsed = PacketParser.Parse(packet);
+        if (!parsed.IsValid || addr.Loopback)
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
+        if (addr.Outbound)
+            HandleOutbound(handle, packet, in parsed, ref addr);
+        else
+            HandleInbound(handle, packet, in parsed, ref addr);
+    }
+
+    private void HandleInbound(IntPtr handle, Span<byte> packet, in ParsedIpPacket parsed, ref WinDivertAddress addr)
+    {
+        if (parsed.Protocol == L4Protocol.Tcp)
+        {
+            // Для входящего пакета Src = сервер, Dst = клиент
+            var key = new FlowKey(parsed.DstIpv4, parsed.SrcIpv4, parsed.DstPort, parsed.SrcPort, L4Protocol.Tcp);
+            var payload = parsed.PayloadLength > 0
+                ? packet.Slice(parsed.PayloadOffset, parsed.PayloadLength)
+                : ReadOnlySpan<byte>.Empty;
+
+            _adaptive.OnInboundTcp(key, in parsed, payload);
+        }
+
+        WinDivertNative.Send(handle, packet, ref addr, out _);
+    }
+
+    private void HandleOutbound(IntPtr handle, Span<byte> packet, in ParsedIpPacket parsed, ref WinDivertAddress addr)
+    {
+        // Исключённые IPv4 подсети (частные сети, loopback, пользовательские исключения) сразу пропускаем
+        if (!parsed.IsIPv6 && _excludeIps.Contains(parsed.DstIpv4))
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
+        var flowKey = new FlowKey(parsed.SrcIpv4, parsed.DstIpv4, parsed.SrcPort, parsed.DstPort, parsed.Protocol);
+        var flow = _adaptive.GetOrCreateFlow(flowKey);
+        flow.OutPacketCount++;
+
+        if (parsed.Protocol == L4Protocol.Tcp)
+            HandleOutboundTcp(handle, packet, in parsed, ref addr, flow);
+        else if (parsed.Protocol == L4Protocol.Udp)
+            HandleOutboundUdp(handle, packet, in parsed, ref addr, flow);
+        else
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+    }
+
+    private void HandleOutboundTcp(
+        IntPtr handle,
+        Span<byte> packet,
+        in ParsedIpPacket parsed,
+        ref WinDivertAddress addr,
+        NebulaAdaptiveController.FlowState flow)
+    {
+        // YouTube 4K Window Clamp: на первых ACK-пакетах потока googlevideo зажимаем TCP Window Size
+        if (_config.YoutubeWsMode != YoutubeWsMode.Disabled
+            && flow.IsYoutubeMedia
+            && parsed.PayloadLength == 0
+            && (parsed.TcpFlags & TcpFlags.Ack) != 0
+            && flow.OutPacketCount <= 8)
+        {
+            ushort clampWin = _config.YoutubeWsMode switch
+            {
+                YoutubeWsMode.WsDisorder2 => 1,
+                YoutubeWsMode.WsFake => 2,
+                _ => 4
+            };
+            PacketDesyncTransforms.ClampTcpWindowInPlace(packet, in parsed, clampWin);
+            addr.TcpChecksum = true;
+            addr.IpChecksum = !parsed.IsIPv6;
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
+        if (parsed.PayloadLength < 4)
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
+        var payload = packet.Slice(parsed.PayloadOffset, parsed.PayloadLength);
+        var l7 = PacketParser.InspectL7(L4Protocol.Tcp, payload);
+
+        if (!string.IsNullOrWhiteSpace(l7.Hostname))
+        {
+            flow.RawHost = l7.Hostname;
+            _onSniObserved?.Invoke(l7.Hostname);
+
+            if (l7.Hostname.Contains("googlevideo.com", StringComparison.OrdinalIgnoreCase))
+                flow.IsYoutubeMedia = true;
+
+            // Исключённые домены (российские банки, Госуслуги, Яндекс, VK и др.) никогда не трогаем!
+            if (_excludeDomains.Matches(l7.Hostname))
+            {
+                WinDivertNative.Send(handle, packet, ref addr, out _);
+                return;
+            }
+        }
+
+        bool isStandardWebPort = parsed.DstPort is 80 or 443 or 2053 or 2083 or 2087 or 2096 or 8443;
+        bool isGameTcpPort = _config.GameFilterMode is GameFilterMode.All or GameFilterMode.Tcp
+            && IsPortInRanges(parsed.DstPort, _config.GameTcpRanges);
+
+        bool shouldDesync = false;
+        if (isStandardWebPort && l7.Kind is L7PayloadKind.TlsClientHello or L7PayloadKind.HttpRequest)
+        {
+            // РАЗДЕЛЬНАЯ логика (ИЛИ, а не И!): либо домен в списках, либо IP в ipset-all.txt
+            bool domainMatch = !string.IsNullOrWhiteSpace(l7.Hostname)
+                && (_bypassDomains.Matches(l7.Hostname) || _googleDomains.Matches(l7.Hostname));
+            bool ipMatch = !parsed.IsIPv6 && _bypassIps.Contains(parsed.DstIpv4);
+            shouldDesync = domainMatch || ipMatch;
+        }
+        else if (isGameTcpPort && flow.OutPacketCount <= 5)
+        {
+            bool ipMatch = !parsed.IsIPv6 && _bypassIps.Contains(parsed.DstIpv4);
+            shouldDesync = ipMatch;
+        }
+
+        if (!shouldDesync)
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
+        var hostKey = _adaptive.NormalizeHostKey(l7.Hostname ?? flow.RawHost, parsed.DstIpv4);
+        flow.HostKey = hostKey;
+
+        // Проверяем тихий дроп (повторные ретрансмиты ClientHello)
+        if (l7.Kind is L7PayloadKind.TlsClientHello or L7PayloadKind.HttpRequest
+            && _adaptive.RecordClientHelloAndCheckRetransmit(flow, parsed.TcpSeq, hostKey)
+            && _config.OrchestratorSettings.SendResetOnSilentDrop)
+        {
+            // Шлём локальный RST клиенту, чтобы браузер мгновенно переподключился по новому рецепту!
+            var localRst = PacketDesyncTransforms.BuildLocalRstToClient(packet, in parsed);
+            var inAddr = addr;
+            inAddr.Outbound = false;
+            inAddr.Impostor = true;
+            inAddr.IpChecksum = !parsed.IsIPv6;
+            inAddr.TcpChecksum = true;
+            WinDivertNative.Send(handle, localRst, ref inAddr, out _);
+            return;
+        }
+
+        var (recipe, recipeIdx) = _adaptive.SelectRecipe(hostKey);
+        flow.AppliedRecipeIndex = recipeIdx;
+
+        var desyncPackets = PacketDesyncTransforms.BuildTcpDesyncPackets(packet, in parsed, in l7, recipe, flow.ServerTtl);
+        if (desyncPackets.Count == 0)
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
+        SendDesyncBatch(handle, desyncPackets, ref addr, parsed.IsIPv6, isTcp: true);
+        Interlocked.Increment(ref _packetsDesynced);
+        if (desyncPackets.Count > 1)
+            Interlocked.Add(ref _fakePacketsInjected, desyncPackets.Count - 1);
+    }
+
+    private void HandleOutboundUdp(
+        IntPtr handle,
+        Span<byte> packet,
+        in ParsedIpPacket parsed,
+        ref WinDivertAddress addr,
+        NebulaAdaptiveController.FlowState flow)
+    {
+        if (parsed.PayloadLength < 8)
+        {
+            WinDivertNative.Send(handle, packet, ref addr, out _);
+            return;
+        }
+
+        var payload = packet.Slice(parsed.PayloadOffset, parsed.PayloadLength);
+        var l7 = PacketParser.InspectL7(L4Protocol.Udp, payload);
+
+        if (!string.IsNullOrWhiteSpace(l7.Hostname))
+        {
+            flow.RawHost = l7.Hostname;
+            _onSniObserved?.Invoke(l7.Hostname);
+
+            if (_excludeDomains.Matches(l7.Hostname))
+            {
+                WinDivertNative.Send(handle, packet, ref addr, out _);
+                return;
+            }
+        }
+
+        // 1. Discord Voice & STUN (UDP 19294-19344, 50000-50100)
+        if (_config.DedicatedDiscordVoice
+            && ((parsed.DstPort >= 19294 && parsed.DstPort <= 19344) || (parsed.DstPort >= 50000 && parsed.DstPort <= 50100))
+            && l7.Kind is L7PayloadKind.DiscordDiscovery or L7PayloadKind.Stun)
+        {
+            var batch = PacketDesyncTransforms.BuildUdpDecoyPackets(packet, in parsed, isStunOrDiscord: true, repeats: 6);
+            SendDesyncBatch(handle, batch, ref addr, parsed.IsIPv6, isTcp: false);
+            Interlocked.Increment(ref _packetsDesynced);
+            Interlocked.Add(ref _fakePacketsInjected, batch.Count - 1);
+            return;
+        }
+
+        // 2. QUIC Initial (UDP 443)
+        if (parsed.DstPort == 443 && _config.QuicMode != QuicBypassMode.Disabled && l7.Kind == L7PayloadKind.QuicInitial)
+        {
+            bool domainMatch = !string.IsNullOrWhiteSpace(l7.Hostname)
+                && (_bypassDomains.Matches(l7.Hostname) || _googleDomains.Matches(l7.Hostname));
+            bool ipMatch = !parsed.IsIPv6 && _bypassIps.Contains(parsed.DstIpv4);
+
+            if (domainMatch || ipMatch)
+            {
+                var hostKey = _adaptive.NormalizeHostKey(l7.Hostname ?? flow.RawHost, parsed.DstIpv4);
+                var (recipe, _) = _adaptive.SelectRecipe(hostKey);
+                var batch = PacketDesyncTransforms.BuildQuicDesyncPackets(packet, in parsed, recipe);
+                SendDesyncBatch(handle, batch, ref addr, parsed.IsIPv6, isTcp: false);
+                Interlocked.Increment(ref _packetsDesynced);
+                if (batch.Count > 1)
+                    Interlocked.Add(ref _fakePacketsInjected, batch.Count - 1);
+                return;
+            }
+        }
+
+        // 3. GameFilter UDP (высокие порты 1024-65535 по IPSet, первые 4 пакета потока)
+        if (_config.GameFilterMode is GameFilterMode.All or GameFilterMode.Udp
+            && flow.OutPacketCount <= 4
+            && IsPortInRanges(parsed.DstPort, _config.GameUdpRanges)
+            && !parsed.IsIPv6
+            && _bypassIps.Contains(parsed.DstIpv4))
+        {
+            var batch = PacketDesyncTransforms.BuildUdpDecoyPackets(packet, in parsed, isStunOrDiscord: false, repeats: 6);
+            SendDesyncBatch(handle, batch, ref addr, parsed.IsIPv6, isTcp: false);
+            Interlocked.Increment(ref _packetsDesynced);
+            Interlocked.Add(ref _fakePacketsInjected, batch.Count - 1);
+            return;
+        }
+
+        WinDivertNative.Send(handle, packet, ref addr, out _);
+    }
+
+    private static void SendDesyncBatch(
+        IntPtr handle,
+        List<byte[]> packets,
+        ref WinDivertAddress origAddr,
+        bool isIpv6,
+        bool isTcp)
+    {
+        var sendAddr = origAddr;
+        sendAddr.IpChecksum = !isIpv6;
+        sendAddr.TcpChecksum = isTcp;
+        sendAddr.UdpChecksum = !isTcp;
+
+        foreach (var pkt in packets)
+            WinDivertNative.Send(handle, pkt, ref sendAddr, out _);
+    }
+
+    /// <summary>Строит компактный WinDivert-фильтр ядра точно под включённые порты и режимы.</summary>
+    public static string BuildWinDivertFilter(NebulaSettings settings, bool needInboundForOrchestrator)
+    {
+        var tcpOutTerms = new List<string> { "tcp.DstPort == 80", "tcp.DstPort == 443", "tcp.DstPort == 2053", "tcp.DstPort == 2083", "tcp.DstPort == 2087", "tcp.DstPort == 2096", "tcp.DstPort == 8443" };
+        if (settings.GameFilterMode is GameFilterMode.All or GameFilterMode.Tcp)
+        {
+            foreach (var (min, max) in ParsePortRanges(settings.GameFilterTcpPorts))
+                tcpOutTerms.Add(min == max ? $"tcp.DstPort == {min}" : $"(tcp.DstPort >= {min} and tcp.DstPort <= {max})");
+        }
+
+        var udpOutTerms = new List<string>();
+        if (settings.Tuning.QuicMode != QuicBypassMode.Disabled)
+            udpOutTerms.Add("udp.DstPort == 443");
+        if (settings.Orchestrator.DedicatedDiscordProfiles)
+        {
+            udpOutTerms.Add("(udp.DstPort >= 19294 and udp.DstPort <= 19344)");
+            udpOutTerms.Add("(udp.DstPort >= 50000 and udp.DstPort <= 50100)");
+        }
+        if (settings.GameFilterMode is GameFilterMode.All or GameFilterMode.Udp)
+        {
+            foreach (var (min, max) in ParsePortRanges(settings.GameFilterUdpPorts))
+                udpOutTerms.Add(min == max ? $"udp.DstPort == {min}" : $"(udp.DstPort >= {min} and udp.DstPort <= {max})");
+        }
+
+        var branches = new List<string>
+        {
+            $"(outbound and tcp and ({string.Join(" or ", tcpOutTerms)}))"
+        };
+
+        if (udpOutTerms.Count > 0)
+            branches.Add($"(outbound and udp and ({string.Join(" or ", udpOutTerms)}))");
+
+        if (needInboundForOrchestrator)
+            branches.Add("(inbound and tcp and (tcp.SrcPort == 80 or tcp.SrcPort == 443 or tcp.SrcPort == 8443))");
+
+        return $"!loopback and ({string.Join(" or ", branches)})";
+    }
+
+    public static (int Min, int Max)[] ParsePortRanges(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return [(1024, 65535)];
+
+        var list = new List<(int, int)>();
+        foreach (var token in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int dash = token.IndexOf('-');
+            if (dash > 0)
+            {
+                if (int.TryParse(token[..dash], out int a) && int.TryParse(token[(dash + 1)..], out int b)
+                    && a >= 1 && b <= 65535 && a <= b)
+                {
+                    list.Add((a, b));
+                }
+            }
+            else if (int.TryParse(token, out int single) && single >= 1 && single <= 65535)
+            {
+                list.Add((single, single));
+            }
+        }
+
+        return list.Count > 0 ? list.ToArray() : [(1024, 65535)];
+    }
+
+    private static bool IsPortInRanges(ushort port, (int Min, int Max)[] ranges)
+    {
+        foreach (var (min, max) in ranges)
+        {
+            if (port >= min && port <= max)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string DescribeWinDivertError(int win32Error) => win32Error switch
+    {
+        2 => "Не найден драйвер WinDivert64.sys (возможно, удалён Windows Defender — добавьте папку Nebula в исключения).",
+        5 => "Отказано в доступе: запустите Nebula от имени администратора.",
+        87 => "Некорректный фильтр WinDivert (проверьте диапазон портов игрового фильтра).",
+        577 => "Windows заблокировала подпись драйвера WinDivert64.sys.",
+        1058 => "Служба базовой фильтрации Windows (BFE) отключена — включите её в services.msc.",
+        1275 => "Драйвер WinDivert64.sys заблокирован системой или антивирусом.",
+        _ => $"Ошибка WinDivert (код {win32Error}). Проверьте права администратора и антивирус."
+    };
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        Stop();
+    }
+}

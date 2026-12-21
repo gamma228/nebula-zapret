@@ -12,7 +12,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                     <TextBlock Text="Умный оркестратор Nebula" Style="{StaticResource PageTitleStyle}" />
-                    <TextBlock Text="Самообучающийся автопилот (nebula-core.lua): подбирает рецепт отдельно для каждого сайта и CDN-семейства без перезапуска"
+                    <TextBlock Text="Нативный C# автопилот Nebula Core: сам отслеживает RST/дропы и подбирает лучший рецепт отдельно для каждого из 42 CDN-семейств"
                                Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <Button x:Name="ActivateOrchBtn"

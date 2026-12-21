@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Text;
 using Nebula.Core.Models;
+using Nebula.Core.PacketEngine;
 using Nebula.Core.SystemTools;
 
 namespace Nebula.Core.Engine;
@@ -39,8 +37,9 @@ public sealed record EngineStatusSnapshot(
     string? CommandPreview);
 
 /// <summary>
-/// Управляет жизненным циклом процесса winws2.exe под Windows Job Object,
-/// собирает вывод stdout/stderr в потокобезопасный журнал и диагностирует сбои запуска.
+/// Управляет жизненным циклом нативного C# пакетного движка NebulaPacketSession (WinDivert 2.2),
+/// потокобезопасным журналом, телеметрией адаптивного оркестратора и живым потоком SNI.
+/// Работает полностью внутри Nebula.exe без сторонних дочерних процессов, Cygwin и Lua.
 /// </summary>
 public sealed class ZapretEngineService : IDisposable
 {
@@ -52,21 +51,19 @@ public sealed class ZapretEngineService : IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ConcurrentQueue<LogEntry> _logs = new();
     private readonly ConcurrentQueue<OrchestratorEvent> _orchestratorEvents = new();
-    private readonly ConcurrentDictionary<string, LearnedDomainEntry> _learnedDomains = new(StringComparer.OrdinalIgnoreCase);
 
-    private ProcessJob? _job;
-    private Process? _process;
+    private NebulaPacketSession? _session;
     private EngineState _state = EngineState.Stopped;
     private StrategyInfo? _activeStrategy;
     private DateTimeOffset? _startedAt;
     private string? _lastError;
     private string? _lastCommandPreview;
-    private bool _intentionalStop;
     private bool _disposed;
 
     public event Action<EngineStatusSnapshot>? StatusChanged;
     public event Action<LogEntry>? LogAdded;
     public event Action<OrchestratorEvent>? OrchestratorEventAdded;
+    public event Action<string>? SniObserved;
 
     public ZapretEngineService(NebulaPaths paths, StrategyCatalog catalog)
     {
@@ -78,18 +75,21 @@ public sealed class ZapretEngineService : IDisposable
     public IReadOnlyList<OrchestratorEvent> GetOrchestratorEvents() => _orchestratorEvents.ToArray();
 
     public IReadOnlyList<LearnedDomainEntry> GetLearnedDomains() =>
-        _learnedDomains.Values.OrderByDescending(d => d.UpdatedAt).ToList();
+        _session?.GetLearnedDomains() ?? [];
+
+    public PacketEngineMetrics GetPacketMetrics() =>
+        _session?.GetMetrics() ?? default;
 
     public void ClearOrchestratorEvents()
     {
         while (_orchestratorEvents.TryDequeue(out _)) { }
-        _learnedDomains.Clear();
+        _session?.ClearOrchestratorState();
     }
 
     public EngineStatusSnapshot CurrentStatus => new(
         _state,
         _activeStrategy,
-        TryGetPid(_process),
+        _session is not null ? Environment.ProcessId : null,
         _startedAt,
         _lastError,
         _lastCommandPreview);
@@ -103,29 +103,14 @@ public sealed class ZapretEngineService : IDisposable
 
     public void Log(LogLevel level, string source, string message)
     {
-        var sanitized = SanitizeMessage(message);
-        var entry = new LogEntry(DateTimeOffset.Now, level, source, sanitized);
+        var clean = string.IsNullOrWhiteSpace(message) ? string.Empty : message.TrimEnd();
+        var entry = new LogEntry(DateTimeOffset.Now, level, source, clean);
         _logs.Enqueue(entry);
         while (_logs.Count > MaxLogEntries && _logs.TryDequeue(out _)) { }
         LogAdded?.Invoke(entry);
-
-        if (source.Equals("winws2", StringComparison.OrdinalIgnoreCase)
-            && OrchestratorBuilder.TryParseLogLine(sanitized) is { } orchEvent)
-        {
-            _orchestratorEvents.Enqueue(orchEvent);
-            while (_orchestratorEvents.Count > 300 && _orchestratorEvents.TryDequeue(out _)) { }
-
-            if (!string.IsNullOrWhiteSpace(orchEvent.Host) && orchEvent.StrategyNumber is { } num)
-            {
-                bool locked = orchEvent.Kind == "success";
-                _learnedDomains[orchEvent.Host] = new LearnedDomainEntry(orchEvent.Host, num, locked, orchEvent.Timestamp);
-            }
-
-            OrchestratorEventAdded?.Invoke(orchEvent);
-        }
     }
 
-    /// <summary>Запускает умный адаптивный оркестратор Nebula согласно настройкам settings.Orchestrator.</summary>
+    /// <summary>Запускает нативный умный адаптивный оркестратор Nebula v3.0.</summary>
     public async Task<(bool Ok, string Message)> StartSmartOrchestratorAsync(
         NebulaSettings settings,
         CancellationToken cancellationToken = default)
@@ -143,150 +128,13 @@ public sealed class ZapretEngineService : IDisposable
         return await StartCompiledAsync(compiled, settings, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<(bool Ok, string Message)> StartCompiledAsync(
-        CompiledStrategy compiled,
+    public async Task<(bool Ok, string Message)> RestartAsync(
+        StrategyInfo strategy,
         NebulaSettings settings,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
-        var strategy = compiled.Strategy;
-        _learnedDomains.Clear();
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await StopInternalAsync().ConfigureAwait(false);
-
-            if (!File.Exists(_paths.WinWs2Path))
-            {
-                var err = $"Не найден движок winws2.exe ({_paths.WinWs2Path}). Распакуйте весь архив с папкой engine целиком и проверьте, не удалил ли файл Windows Defender.";
-                SetFault(err);
-                return (false, err);
-            }
-
-            if (!File.Exists(_paths.WinDivertSysPath) || !File.Exists(_paths.WinDivertDllPath))
-            {
-                var err = "Отсутствуют файлы драйвера WinDivert (WinDivert.dll / WinDivert64.sys) в engine\\bin.";
-                SetFault(err);
-                return (false, err);
-            }
-
-            if (!SystemToolsService.IsAdministrator())
-            {
-                var err = "Для запуска драйвера WinDivert требуются права администратора. Нажмите «Перезапустить от администратора».";
-                SetFault(err);
-                return (false, err);
-            }
-
-            _state = EngineState.Starting;
-            _activeStrategy = strategy;
-            _lastError = null;
-            _intentionalStop = false;
-            NotifyStatus();
-
-            if (settings.AutoEnableTcpTimestamps && strategy.UsesTcpTimestamps)
-            {
-                var ts = await SystemToolsService.EnsureTcpTimestampsEnabledAsync(cancellationToken).ConfigureAwait(false);
-                if (ts.Changed)
-                    Log(LogLevel.Info, "System", "Включены TCP Timestamps (требуется для стратегий с tcp_ts).");
-            }
-
-            _lastCommandPreview = compiled.CommandPreview;
-
-            Log(LogLevel.Info, "Nebula", $"Запуск: «{strategy.Name}» (GameFilter: {settings.GameFilterMode}, YouTube WS: {settings.YoutubeWsMode}, IPSet: {settings.IpSetMode})");
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = compiled.ExecutablePath,
-                WorkingDirectory = compiled.WorkingDirectory,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-
-            foreach (var arg in compiled.Arguments)
-                psi.ArgumentList.Add(arg);
-
-            var earlyStderr = new List<string>();
-            var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-
-            proc.OutputDataReceived += (_, e) =>
-            {
-                if (!string.IsNullOrWhiteSpace(e.Data))
-                    Log(LogLevel.Engine, "winws2", e.Data);
-            };
-
-            proc.ErrorDataReceived += (_, e) =>
-            {
-                if (!string.IsNullOrWhiteSpace(e.Data))
-                {
-                    lock (earlyStderr)
-                    {
-                        if (earlyStderr.Count < 20)
-                            earlyStderr.Add(e.Data);
-                    }
-
-                    Log(LogLevel.Warning, "winws2", e.Data);
-                }
-            };
-
-            proc.Exited += (_, _) => HandleUnexpectedExit(proc);
-
-            try
-            {
-                if (!proc.Start())
-                {
-                    proc.Dispose();
-                    SetFault("Не удалось создать процесс winws2.exe.");
-                    return (false, _lastError!);
-                }
-            }
-            catch (Win32Exception ex)
-            {
-                proc.Dispose();
-                var err = ex.NativeErrorCode == 740
-                    ? "Требуются права администратора для запуска winws2.exe."
-                    : $"Ошибка запуска winws2.exe: {ex.Message}";
-                SetFault(err);
-                return (false, err);
-            }
-
-            _job?.Dispose();
-            _job = new ProcessJob();
-            _job.TryAssign(proc);
-
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-            _process = proc;
-
-            // Ждём 700 мс, чтобы убедиться, что winws2.exe не упал сразу на разборе аргументов или загрузке WinDivert.
-            await Task.Delay(700, cancellationToken).ConfigureAwait(false);
-
-            if (proc.HasExited)
-            {
-                int code = proc.ExitCode;
-                string detail;
-                lock (earlyStderr)
-                {
-                    detail = earlyStderr.Count > 0 ? string.Join(" | ", earlyStderr.Take(3)) : $"код выхода {code}";
-                }
-
-                var err = $"winws2.exe завершился сразу после запуска ({detail}).";
-                SetFault(err);
-                return (false, err);
-            }
-
-            _state = EngineState.Running;
-            _startedAt = DateTimeOffset.Now;
-            Log(LogLevel.Info, "Nebula", $"Движок активен (PID {proc.Id}).");
-            NotifyStatus();
-            return (true, $"Стратегия «{strategy.Name}» запущена.");
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        await StopAsync().ConfigureAwait(false);
+        return await StartAsync(strategy, settings, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
@@ -294,7 +142,7 @@ public sealed class ZapretEngineService : IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await StopInternalAsync().ConfigureAwait(false);
+            StopInternal();
         }
         finally
         {
@@ -302,113 +150,161 @@ public sealed class ZapretEngineService : IDisposable
         }
     }
 
-    public async Task<(bool Ok, string Message)> RestartAsync(
-        StrategyInfo strategy,
+    private async Task<(bool Ok, string Message)> StartCompiledAsync(
+        CompiledStrategy compiled,
         NebulaSettings settings,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
-        return await StartAsync(strategy, settings, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task StopInternalAsync()
-    {
-        var proc = _process;
-        _process = null;
-        _intentionalStop = true;
-
-        if (proc is not null)
+        var strategy = compiled.Strategy;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            _state = EngineState.Stopping;
-            NotifyStatus();
+            StopInternal();
 
-            try
+            if (!File.Exists(_paths.WinDivertDllPath) || !File.Exists(_paths.WinDivertSysPath))
             {
-                if (!proc.HasExited)
-                {
-                    proc.Kill(entireProcessTree: true);
-                    await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                }
-            }
-            catch
-            {
-                // Игнорируем гонку при уже завершившемся процессе.
-            }
-            finally
-            {
-                proc.Dispose();
+                var err = $"Не найден драйвер WinDivert ({_paths.WinDivertDllPath}). Распакуйте весь архив с папкой engine целиком и проверьте карантин Windows Defender.";
+                SetFault(err);
+                return (false, err);
             }
 
-            Log(LogLevel.Info, "Nebula", "Движок winws2.exe остановлен.");
+            if (!SystemToolsService.IsAdministrator())
+            {
+                var err = "Для запуска обхода DPI требуются права администратора (драйвер ядра WinDivert).";
+                SetFault(err);
+                return (false, err);
+            }
+
+            if (settings.AutoEnableTcpTimestamps && strategy.UsesTcpTimestamps)
+            {
+                var (_, changed) = await SystemToolsService.EnsureTcpTimestampsEnabledAsync(cancellationToken).ConfigureAwait(false);
+                if (changed)
+                    Log(LogLevel.Info, "Nebula", "Автоматически включены TCP Timestamps для выбранного профиля.");
+            }
+
+            _state = EngineState.Starting;
+            _activeStrategy = strategy;
+            _lastError = null;
+            _lastCommandPreview = compiled.CommandPreview;
+            EmitStatus();
+
+            // Загружаем сверхбыстрые индексы доменов (Trie) и IPv4 CIDR (бинарный поиск)
+            var bypassDomains = new DomainSuffixTrie();
+            bypassDomains.AddFromFile(Path.Combine(_paths.ListsDir, "list-general.txt"));
+            bypassDomains.AddFromFile(Path.Combine(_paths.ListsDir, "list-general-user.txt"));
+
+            var googleDomains = new DomainSuffixTrie();
+            googleDomains.AddFromFile(Path.Combine(_paths.ListsDir, "list-google.txt"));
+
+            var excludeDomains = new DomainSuffixTrie();
+            excludeDomains.AddFromFile(Path.Combine(_paths.ListsDir, "list-exclude.txt"));
+            excludeDomains.AddFromFile(Path.Combine(_paths.ListsDir, "list-exclude-user.txt"));
+
+            var ipsetAllPath = Path.Combine(_paths.ListsDir, "ipset-all.txt");
+            var bypassIps = Ipv4RangeIndex.LoadFromFiles(treatEmptyAsAny: true, ipsetAllPath);
+            var excludeIps = Ipv4RangeIndex.LoadFromFiles(
+                treatEmptyAsAny: false,
+                Path.Combine(_paths.ListsDir, "ipset-exclude.txt"),
+                Path.Combine(_paths.ListsDir, "ipset-exclude-user.txt"));
+
+            Log(LogLevel.Info, "NebulaEngine",
+                $"Индексы загружены: доменов={bypassDomains.Count + googleDomains.Count}, исключений={excludeDomains.Count}, " +
+                $"IPSet={(bypassIps.MatchAll ? "Any" : bypassIps.RangeCount.ToString("N0") + " диапазонов")}.");
+
+            var session = new NebulaPacketSession(
+                compiled.SessionConfig,
+                bypassDomains,
+                googleDomains,
+                excludeDomains,
+                bypassIps,
+                excludeIps,
+                Log,
+                OnOrchestratorEvent,
+                sni => SniObserved?.Invoke(sni));
+
+            session.Faulted += err =>
+            {
+                _state = EngineState.Faulted;
+                _lastError = err;
+                _startedAt = null;
+                EmitStatus();
+            };
+
+            var (ok, msg) = session.Start(_paths.WinDivertDllPath);
+            if (!ok)
+            {
+                session.Dispose();
+                SetFault(msg);
+                return (false, msg);
+            }
+
+            _session = session;
+            _state = EngineState.Running;
+            _startedAt = DateTimeOffset.Now;
+            EmitStatus();
+
+            Log(LogLevel.Info, "NebulaEngine", $"Запущен нативный движок Nebula v3.0: {strategy.Name}");
+            return (true, $"Обход запущен: {strategy.Name}");
         }
-
-        _job?.Dispose();
-        _job = null;
-        _startedAt = null;
-        _state = EngineState.Stopped;
-        NotifyStatus();
+        catch (Exception ex)
+        {
+            var err = $"Ошибка запуска движка: {ex.GetBaseException().Message}";
+            SetFault(err);
+            return (false, err);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
-    private void HandleUnexpectedExit(Process exited)
+    private void OnOrchestratorEvent(OrchestratorEvent ev)
     {
-        if (_intentionalStop || !ReferenceEquals(_process, exited))
+        _orchestratorEvents.Enqueue(ev);
+        while (_orchestratorEvents.Count > 300 && _orchestratorEvents.TryDequeue(out _)) { }
+        OrchestratorEventAdded?.Invoke(ev);
+        Log(LogLevel.Engine, "Orchestrator", ev.Message);
+    }
+
+    private void StopInternal()
+    {
+        if (_session is null && _state == EngineState.Stopped)
             return;
 
-        int exitCode = 0;
-        try { exitCode = exited.ExitCode; } catch { }
+        _state = EngineState.Stopping;
+        EmitStatus();
 
-        _process = null;
+        var session = Interlocked.Exchange(ref _session, null);
+        if (session is not null)
+        {
+            var m = session.GetMetrics();
+            session.Dispose();
+            Log(LogLevel.Info, "NebulaEngine",
+                $"Нативный движок остановлен. Пакетов обработано: {m.PacketsProcessed:N0}, десинхронизировано: {m.PacketsDesynced:N0}, фейков: {m.FakePacketsInjected:N0}.");
+        }
+
         _startedAt = null;
-        _state = EngineState.Faulted;
-        _lastError = $"winws2.exe неожиданно завершился (код {exitCode}). Проверьте журнал и конфликтующие службы.";
-        Log(LogLevel.Error, "Nebula", _lastError);
-        NotifyStatus();
+        _state = EngineState.Stopped;
+        EmitStatus();
     }
 
-    private void SetFault(string message)
+    private void SetFault(string error)
     {
         _state = EngineState.Faulted;
-        _lastError = message;
+        _lastError = error;
         _startedAt = null;
-        Log(LogLevel.Error, "Nebula", message);
-        NotifyStatus();
+        Log(LogLevel.Error, "NebulaEngine", error);
+        EmitStatus();
     }
 
-    private void NotifyStatus() => StatusChanged?.Invoke(CurrentStatus);
-
-    private static int? TryGetPid(Process? process)
-    {
-        if (process is null)
-            return null;
-
-        try { return process.HasExited ? null : process.Id; }
-        catch { return null; }
-    }
-
-    private static string SanitizeMessage(string message)
-    {
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrEmpty(userProfile) && message.Contains(userProfile, StringComparison.OrdinalIgnoreCase))
-            return message.Replace(userProfile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
-
-        return message;
-    }
+    private void EmitStatus() => StatusChanged?.Invoke(CurrentStatus);
 
     public void Dispose()
     {
         if (_disposed)
             return;
-
         _disposed = true;
-        _intentionalStop = true;
-        try
-        {
-            if (_process is not null && !_process.HasExited)
-                _process.Kill(entireProcessTree: true);
-        }
-        catch { }
-
-        _process?.Dispose();
-        _job?.Dispose();
+        StopInternal();
         _gate.Dispose();
     }
 }

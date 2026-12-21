@@ -200,7 +200,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="ArgsLabel" Grid.Column="0" Text="Итоговая команда winws2.exe" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                            <TextBlock x:Name="ArgsLabel" Grid.Column="0" Text="Конфигурация нативного движка Nebula Core" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
                             <TextBlock x:Name="TsHintText" Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" />
                         </Grid>
                         <TextBox x:Name="ArgsEditor"
@@ -219,7 +219,7 @@
                             <ColumnDefinition Width="10" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="ExtraArgsBox" Grid.Column="0" Style="{StaticResource NebulaTextBox}" ToolTip="Дополнительные флаги winws2.exe (например, --ctrack-timeouts=60:300:60)" />
+                        <TextBox x:Name="ExtraArgsBox" Grid.Column="0" Style="{StaticResource NebulaTextBox}" ToolTip="Доп. параметры движка (например: poison=badseq split=disorder sni=max.ru ttl=4 repeats=8)" />
                         <Button Grid.Column="2" Content="Применить флаги" Style="{StaticResource SecondaryButton}" Click="OnSaveExtraArgsClick" />
                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="Debug" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />

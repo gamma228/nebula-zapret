@@ -12,7 +12,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Margin="0,0,14,0">
                     <TextBlock Text="Telegram WS Proxy" Style="{StaticResource PageTitleStyle}" />
-                    <TextBlock Text="Локальный MTProto → WebSocket прокси для ускорения и обхода блокировок Telegram (работает независимо от Zapret 2)" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    <TextBlock Text="Локальный MTProto → WebSocket прокси для ускорения и обхода блокировок Telegram (работает независимо от Nebula Core)" Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Копировать ссылку" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnCopyLinkClick" />
