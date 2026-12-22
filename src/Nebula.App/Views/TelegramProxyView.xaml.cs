@@ -122,6 +122,7 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
         SecretBox.Text = cfg.Secret;
         AutoStartToggle.IsChecked = cfg.AutoStartWithApp;
         AllowLanToggle.IsChecked = cfg.AllowLanAccess;
+        CfH2MediaToggle.IsChecked = cfg.EnableCfH2Media;
         CfFallbackToggle.IsChecked = cfg.EnableCfProxyFallback;
         DisableCfTlsToggle.IsChecked = cfg.DisableCfTls;
         CfCustomDomainsBox.Text = cfg.CfProxyCustomDomains;
@@ -263,7 +264,8 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
         MetricConnsText.Text = $"{st.ActiveConnections} / {st.TotalConnections}";
         MetricWsText.Text = $"{st.WsConnections} / {st.FrontingConnections}";
         MetricPoolText.Text = $"pool hits: {st.PoolHits}";
-        MetricFallbackText.Text = $"{st.CfProxyConnections} / {st.TcpFallbackConnections}";
+        MetricFallbackText.Text = $"{st.H2MediaConnections} / {st.CfProxyConnections}";
+        MetricH2ReqText.Text = $"H2 запросов: {st.H2MediaRequests} · TCP: {st.TcpFallbackConnections}";
         MetricTrafficText.Text = $"{TgWsProxyService.FormatBytes(st.BytesUp)} / {TgWsProxyService.FormatBytes(st.BytesDown)}";
         MetricBadText.Text = $"ошибки auth: {st.BadHandshakes}";
     }
@@ -351,6 +353,7 @@ public partial class TelegramProxyView : System.Windows.Controls.UserControl
         cfg.Secret = secretText.ToLowerInvariant();
         cfg.AutoStartWithApp = AutoStartToggle.IsChecked == true;
         cfg.AllowLanAccess = AllowLanToggle.IsChecked == true;
+        cfg.EnableCfH2Media = CfH2MediaToggle.IsChecked == true;
         cfg.EnableCfProxyFallback = CfFallbackToggle.IsChecked == true;
         cfg.DisableCfTls = DisableCfTlsToggle.IsChecked == true;
         cfg.CfProxyCustomDomains = CfCustomDomainsBox.Text.Trim();

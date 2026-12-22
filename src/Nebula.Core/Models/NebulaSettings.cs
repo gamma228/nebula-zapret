@@ -169,6 +169,9 @@ public sealed class TelegramProxySettings
     /// <summary>Включить резервный обход через CF Proxy, если прямой Telegram WS недоступен.</summary>
     public bool EnableCfProxyFallback { get; set; } = true;
 
+    /// <summary>Ускорять загрузку медиа, голосовых, видео и файлов через HTTP/2 (Cloudflare /api, все DC1–DC5).</summary>
+    public bool EnableCfH2Media { get; set; } = true;
+
     /// <summary>Использовать HTTP (порт 80) вместо TLS 443 для CF Proxy / Worker.</summary>
     public bool DisableCfTls { get; set; } = false;
 
@@ -203,6 +206,7 @@ public sealed class TelegramProxySettings
         DcRedirects = DcRedirects,
         FrontingSni = FrontingSni,
         EnableCfProxyFallback = EnableCfProxyFallback,
+        EnableCfH2Media = EnableCfH2Media,
         DisableCfTls = DisableCfTls,
         CfProxyCustomDomains = CfProxyCustomDomains,
         CfWorkerDomains = CfWorkerDomains,

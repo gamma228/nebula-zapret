@@ -455,6 +455,33 @@ internal static class Program
             while (svc.CurrentStatus.BadHandshakes == 0 && DateTime.UtcNow < deadline) Thread.Sleep(50);
             Assert(svc.CurrentStatus.BadHandshakes >= 1, "Bad handshake not recorded");
             svc.StopAsync().GetAwaiter().GetResult();
+
+            // Verify CfH2MediaBridge MTProto PaddedIntermediate unpadding, native framing read & reply encoding
+            var encBody = new byte[88 + 11]; // 24 + 64 encrypted + 11 random padding bytes
+            RandomNumberGenerator.Fill(encBody);
+            encBody[0] = 0xAA; // non-zero auth_key_id
+            var strippedEnc = CfH2MediaBridge.StripPaddedIntermediatePadding(encBody);
+            Assert(strippedEnc.Length == 88 && strippedEnc.AsSpan().SequenceEqual(encBody.AsSpan(0, 88)), "Encrypted PaddedIntermediate unpadding mismatch");
+
+            var unencBody = new byte[40 + 23]; // 20 header + 20 msg_data + 23 padding
+            BinaryPrimitives.WriteInt32LittleEndian(unencBody.AsSpan(16, 4), 20);
+            var strippedUnenc = CfH2MediaBridge.StripPaddedIntermediatePadding(unencBody);
+            Assert(strippedUnenc.Length == 40, $"Unencrypted PaddedIntermediate unpadding expected 40, got {strippedUnenc.Length}");
+
+            var framedReply = CfH2MediaBridge.EncodeNativeReply(strippedEnc, MtProtoProtocol.ProtoPaddedIntermediate);
+            Assert(framedReply.Length == 4 + 88 && BinaryPrimitives.ReadUInt32LittleEndian(framedReply.AsSpan(0, 4)) == 88u, "EncodeNativeReply intermediate mismatch");
+
+            var errFrame = CfH2MediaBridge.EncodeNativeTransportError(-404, MtProtoProtocol.ProtoPaddedIntermediate);
+            Assert(errFrame.Length == 8 && BinaryPrimitives.ReadInt32LittleEndian(errFrame.AsSpan(4, 4)) == -404, "EncodeNativeTransportError mismatch");
+
+            // Roundtrip TryReadNativePacketAsync with AES-256-CTR encrypted stream
+            var rawFramed = CfH2MediaBridge.EncodeNativeReply(encBody, MtProtoProtocol.ProtoPaddedIntermediate);
+            using var encStream = new AesCtrStream(key, iv);
+            using var decStream = new AesCtrStream(key, iv);
+            var wireEncrypted = encStream.Transform(rawFramed);
+            using var ms = new MemoryStream(wireEncrypted);
+            var readPkt = CfH2MediaBridge.TryReadNativePacketAsync(ms, decStream, MtProtoProtocol.ProtoPaddedIntermediate, CancellationToken.None).GetAwaiter().GetResult();
+            Assert(readPkt is { } pkt && pkt.Body.Length == 88 && pkt.Body.AsSpan().SequenceEqual(encBody.AsSpan(0, 88)), "TryReadNativePacketAsync roundtrip mismatch");
         });
 
         Run("QrCodeEncoder, UpdateService, DomainSnifferService & ProfileShareCodec pass all checks", () =>

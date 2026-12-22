@@ -30,6 +30,8 @@ public sealed record TgProxyStatusSnapshot(
     long WsConnections,
     long FrontingConnections,
     long CfProxyConnections,
+    long H2MediaConnections,
+    long H2MediaRequests,
     long TcpFallbackConnections,
     long PoolHits,
     long PoolMisses,
@@ -45,7 +47,7 @@ public sealed record TgProxyStatusSnapshot(
         port,
         link,
         null,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         "Остановлен");
 }
 
@@ -72,13 +74,14 @@ public sealed record TelegramDcProbeResult(
 /// </summary>
 public sealed class TgWsProxyService : IDisposable
 {
-    private const int SocketBufferSize = 256 * 1024;
+    private const int SocketBufferSize = 512 * 1024;
     private static readonly TimeSpan WsPoolMaxAge = TimeSpan.FromSeconds(115);
     private static readonly TimeSpan CfTimeoutCooldown = TimeSpan.FromSeconds(30);
     private static readonly int[] CfConnectTimeoutsSec = [3, 3, 5, 5, 10];
 
     private readonly Action<LogLevel, string, string> _log;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly CfH2MediaBridge _h2Media;
 
     private CancellationTokenSource? _runCts;
     private TcpListener? _listener;
@@ -100,7 +103,8 @@ public sealed class TgWsProxyService : IDisposable
     private readonly ConcurrentDictionary<(string Ip, int Port), DateTimeOffset> _tcpRetryAfter = new();
     private readonly ConcurrentDictionary<(string Ip, int Port), int> _tcpFailures = new();
 
-    private volatile bool _tryFrontingFirst;
+    // По умолчанию начинаем с Domain Fronting (в РФ SNI=sprinthost.ru работает в ~9× быстрее, чем открытый web.telegram.org!)
+    private volatile bool _tryFrontingFirst = true;
     private volatile bool _disposed;
     private long _cfTlsWins;
     private long _cfPlainWins;
@@ -117,6 +121,7 @@ public sealed class TgWsProxyService : IDisposable
     private long _wsConnections;
     private long _frontingConnections;
     private long _cfProxyConnections;
+    private long _h2MediaConnections;
     private long _tcpFallbackConnections;
     private long _poolHits;
     private long _poolMisses;
@@ -130,6 +135,7 @@ public sealed class TgWsProxyService : IDisposable
     public TgWsProxyService(Action<LogLevel, string, string>? logCallback = null)
     {
         _log = logCallback ?? ((_, _, _) => { });
+        _h2Media = new CfH2MediaBridge(_log);
     }
 
     public async Task<(bool Ok, string Message)> StartAsync(TelegramProxySettings settings, CancellationToken ct = default)
@@ -173,9 +179,11 @@ public sealed class TgWsProxyService : IDisposable
 
             _state = TgProxyState.Running;
             _startedAt = DateTimeOffset.Now;
-            _lastRouteSummary = _dcRedirects.Count > 0
-                ? $"WS Pool ({string.Join(", ", _dcRedirects.Keys.Order().Select(d => $"DC{d}"))}) + CF Fallback"
-                : "CF Proxy / Direct Fallback";
+            _lastRouteSummary = _activeSettings.EnableCfH2Media && _activeSettings.EnableCfProxyFallback && !_activeSettings.DisableCfTls
+                ? $"Чаты: Fronting WS · Медиа: HTTP/2 CF (DC1–DC5)"
+                : (_dcRedirects.Count > 0
+                    ? $"WS Pool ({string.Join(", ", _dcRedirects.Keys.Order().Select(d => $"DC{d}"))}) + CF Fallback"
+                    : "CF Proxy / Direct Fallback");
 
             _acceptLoopTask = Task.Run(() => AcceptLoopAsync(listener, runToken), CancellationToken.None);
             _poolMaintTask = Task.Run(() => PoolMaintenanceLoopAsync(runToken), CancellationToken.None);
@@ -242,6 +250,7 @@ public sealed class TgWsProxyService : IDisposable
 
         _log(LogLevel.Info, "TG-Proxy", "Nebula Sentinel: перепрогрев WebSocket-пула после смены сети/сна.");
         ClearWsPools();
+        _h2Media.ResetState();
         _cfCooldownUntil.Clear();
         _tcpRetryAfter.Clear();
         _tcpFailures.Clear();
@@ -371,6 +380,7 @@ public sealed class TgWsProxyService : IDisposable
         }
 
         ClearWsPools();
+        try { _h2Media.Dispose(); } catch { }
         try { _runCts?.Dispose(); } catch { }
         _runCts = null;
         _acceptLoopTask = null;
@@ -465,12 +475,44 @@ public sealed class TgWsProxyService : IDisposable
 
             string dcTag = $"DC{parsed.DcId}{(parsed.IsMedia ? "m" : "")}{(parsed.IsTestDc ? "t" : "")}";
 
-            // 1. Попытка взять прогретое прямое WS-соединение из пула (или быстро открыть его)
+            // 0. Для МЕДИА (фото, гс, кружочки, видео, файлы) сразу пробуем нативный HTTP/2 Media-ускоритель через Cloudflare:
+            // обходит троттлинг 149.154.167.220 и блокировки DC1/DC3/DC5, мультиплексируя до 8 потоков одновременно!
+            if (parsed.IsMedia
+                && _activeSettings.EnableCfH2Media
+                && _activeSettings.EnableCfProxyFallback
+                && !_activeSettings.DisableCfTls
+                && !parsed.IsTestDc)
+            {
+                var h2Domain = await _h2Media.AcquireReadyDomainAsync(
+                    parsed.DcId, _cfBalancer.GetCandidateDomains(parsed.DcId), ct).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(h2Domain))
+                {
+                    _cfBalancer.PinDomainForDc(parsed.DcId, h2Domain);
+                    Interlocked.Increment(ref _h2MediaConnections);
+                    Interlocked.Increment(ref _cfProxyConnections);
+                    _lastRouteSummary = $"{dcTag} → HTTP/2 Media ({h2Domain})";
+                    EmitStatus();
+
+                    await _h2Media.BridgeChannelAsync(
+                        netStream,
+                        crypto,
+                        parsed.ProtoInt,
+                        parsed.DcId,
+                        h2Domain,
+                        () => _cfBalancer.GetCandidateDomains(parsed.DcId),
+                        up => Interlocked.Add(ref _bytesUp, up),
+                        down => Interlocked.Add(ref _bytesDown, down),
+                        ct).ConfigureAwait(false);
+                    return;
+                }
+            }
+
+            // 1. Попытка взять прогретое прямое WS-соединение из пула (Domain Fronting первым!)
             var ws = await AcquireDirectWsAsync(parsed.DcId, parsed.IsMedia, parsed.IsTestDc, ct).ConfigureAwait(false);
             if (ws is not null)
             {
                 Interlocked.Increment(ref _wsConnections);
-                _lastRouteSummary = $"{dcTag} → Direct WS";
+                _lastRouteSummary = $"{dcTag} → {(_tryFrontingFirst ? "Fronting WS" : "Direct WS")}";
                 EmitStatus();
 
                 await using (ws.ConfigureAwait(false))
@@ -487,7 +529,7 @@ public sealed class TgWsProxyService : IDisposable
                 netStream, relayInit, label, dcTag, parsed, crypto, splitter, ct).ConfigureAwait(false);
 
             if (!fallbackDone)
-                _log(LogLevel.Warning, "TG-Proxy", $"[{label}] {dcTag}: не удалось установить ни один маршрут (WS / CF / TCP).");
+                _log(LogLevel.Warning, "TG-Proxy", $"[{label}] {dcTag}: не удалось установить ни один маршрут (H2 / WS / CF / TCP).");
         }
         catch (OperationCanceledException)
         {
@@ -543,7 +585,10 @@ public sealed class TgWsProxyService : IDisposable
             SchedulePoolRefill(key, targetIp, domains, path, ct);
         }
 
-        // Если пул был пуст (например, самый первый коннект до окончания прогрева) — пробуем открыть напрямую, если нет бэкоффа
+        // Если пул был пуст: для медиа не блокируем поток на 20+ секунд — сразу отдаём в быстрый CF Proxy fallback!
+        if (isMedia && _activeSettings.EnableCfProxyFallback && !isTestDc)
+            return null;
+
         if (_wsRetryAfter.TryGetValue(key, out var retryAt) && DateTimeOffset.UtcNow < retryAt)
             return null;
 
@@ -574,7 +619,7 @@ public sealed class TgWsProxyService : IDisposable
                         sni: fronted ? frontingSni : null,
                         secure: true,
                         bufferSize: SocketBufferSize,
-                        timeout: TimeSpan.FromSeconds(fronted ? 6 : 7),
+                        timeout: TimeSpan.FromSeconds(fronted ? 3.5 : 4.5),
                         ct: ct).ConfigureAwait(false);
 
                     _tryFrontingFirst = fronted;
@@ -740,7 +785,8 @@ public sealed class TgWsProxyService : IDisposable
                 return null;
 
             var baseDomain = candidates[idx];
-            bool useTls = allowTls && (tlsFirst != ((timeouts % 2) == 1));
+            // Не тратим время на HTTP:80, если TLS:443 работает — переключаемся на HTTP:80 только после таймаута TLS!
+            bool useTls = allowTls && (timeouts == 0 ? tlsFirst : (tlsFirst != ((timeouts % 2) == 1)));
             if (allowTls && candidates.Count == 2 && idx == 1 && timeouts == 0)
                 useTls = !tlsFirst;
 
@@ -846,9 +892,9 @@ public sealed class TgWsProxyService : IDisposable
                     break;
 
                 Interlocked.Add(ref _bytesDown, data.Length);
-                var plain = crypto.TelegramDecryptor.Transform(data);
-                var outData = crypto.ClientEncryptor.Transform(plain);
-                await clientStream.WriteAsync(outData, token).ConfigureAwait(false);
+                crypto.TelegramDecryptor.Transform(data, data);
+                crypto.ClientEncryptor.Transform(data, data);
+                await clientStream.WriteAsync(data, token).ConfigureAwait(false);
                 await clientStream.FlushAsync(token).ConfigureAwait(false);
             }
         }, CancellationToken.None);
@@ -1110,6 +1156,7 @@ public sealed class TgWsProxyService : IDisposable
         _wsConnections = 0;
         _frontingConnections = 0;
         _cfProxyConnections = 0;
+        _h2MediaConnections = 0;
         _tcpFallbackConnections = 0;
         _poolHits = 0;
         _poolMisses = 0;
@@ -1118,8 +1165,9 @@ public sealed class TgWsProxyService : IDisposable
         _bytesDown = 0;
         _cfTlsWins = 0;
         _cfPlainWins = 0;
-        _tryFrontingFirst = false;
+        _tryFrontingFirst = true;
 
+        _h2Media.ResetState();
         _cfCooldownUntil.Clear();
         _tcpRetryAfter.Clear();
         _tcpFailures.Clear();
@@ -1160,6 +1208,8 @@ public sealed class TgWsProxyService : IDisposable
             Interlocked.Read(ref _wsConnections),
             Interlocked.Read(ref _frontingConnections),
             Interlocked.Read(ref _cfProxyConnections),
+            Interlocked.Read(ref _h2MediaConnections),
+            _h2Media.TotalH2Requests,
             Interlocked.Read(ref _tcpFallbackConnections),
             Interlocked.Read(ref _poolHits),
             Interlocked.Read(ref _poolMisses),
@@ -1195,6 +1245,7 @@ public sealed class TgWsProxyService : IDisposable
         try { _runCts?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         ClearWsPools();
+        try { _h2Media.Dispose(); } catch { }
         try { _runCts?.Dispose(); } catch { }
         _lifecycleLock.Dispose();
     }

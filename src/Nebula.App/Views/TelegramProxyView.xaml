@@ -136,9 +136,9 @@
 
                             <Border Style="{StaticResource SubCardStyle}" Padding="11,9" Margin="3,0,3,0">
                                 <StackPanel>
-                                    <TextBlock Text="CF / TCP" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                    <TextBlock Text="H2 Медиа / CF" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
                                     <TextBlock x:Name="MetricFallbackText" Text="0 / 0" FontFamily="{StaticResource MonoFont}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0" />
-                                    <TextBlock Text="резервные пути" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" />
+                                    <TextBlock x:Name="MetricH2ReqText" Text="H2 запросов: 0" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" />
                                 </StackPanel>
                             </Border>
 
@@ -282,6 +282,21 @@
                         </StackPanel>
                         <Button Grid.Column="1" Content="Новый Secret" Style="{StaticResource SecondaryButton}" VerticalAlignment="Bottom" Margin="8,0,0,0" Click="OnRegenerateSecretClick" />
                     </Grid>
+
+                    <!-- HTTP/2 Media Accelerator Highlight Toggle -->
+                    <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                <TextBlock Text="HTTP/2 ускоритель медиа (фото, голосовые, кружочки, видео, файлы)" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ActiveBrush}" />
+                                <TextBlock Text="Обходит троттлинг 149.154.167.220 и зависание на 0%: качает медиа по мультиплексированному HTTP/2 (до 8 потоков) через Cloudflare на всех DC1–DC5" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <CheckBox x:Name="CfH2MediaToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
 
                     <!-- 2x2 Toggles -->
                     <UniformGrid Columns="2" Rows="2" Margin="0,0,0,12">
