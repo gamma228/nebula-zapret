@@ -25,6 +25,9 @@ public sealed class AppStateController : IDisposable
     public EnvironmentAuditor Auditor { get; }
     public UpdateService Updater { get; }
 
+    /// <summary>Скачанное и проверенное обновление, отложенное до закрытия приложения.</summary>
+    public StagedUpdate? PendingUpdateOnExit { get; set; }
+
     public IReadOnlyList<StrategyInfo> Strategies { get; private set; }
 
     public event Action? StrategiesChanged;

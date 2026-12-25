@@ -588,6 +588,87 @@ internal static class Program
             var code = ProfileShareCodec.Encode(orig, "example-game.net");
             Assert(code.StartsWith("NEBULA1:") && !code.Contains("deadbeef", StringComparison.OrdinalIgnoreCase), "Share code invalid");
             Assert(ProfileShareCodec.TryDecode(code, out var dec, out _) && dec is { SelectedStrategyId: "nebula-universal-v14" }, "Share code decode failed");
+
+            // Verify CHANGELOG.md exists and contains current release notes
+            var changelog = File.ReadAllText(Path.Combine(repoRoot, "CHANGELOG.md"));
+            Assert(changelog.Contains("## v3.5.1") && changelog.Contains("## v3.5.0") && changelog.Contains("## v3.4.0"), "CHANGELOG.md missing expected version sections");
+        });
+
+        Run("UpdateService 4-stream parallel HTTP Range downloader produces exact byte-for-byte file & reports live progress", () =>
+        {
+            var payload = new byte[600 * 1024]; // 600 KB (> 256 KB threshold -> triggers 4 parallel streams!)
+            RandomNumberGenerator.Fill(payload);
+            int rangeRequestsSeen = 0;
+
+            int port = FindFreeTcpPort();
+            using var listener = new System.Net.HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            listener.Start();
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var serverTask = Task.Run(async () =>
+            {
+                while (!cts.Token.IsCancellationRequested)
+                {
+                    System.Net.HttpListenerContext ctx;
+                    try { ctx = await listener.GetContextAsync().WaitAsync(cts.Token); }
+                    catch { break; }
+
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var rangeHdr = ctx.Request.Headers["Range"];
+                            if (!string.IsNullOrEmpty(rangeHdr) && rangeHdr.StartsWith("bytes="))
+                            {
+                                Interlocked.Increment(ref rangeRequestsSeen);
+                                var parts = rangeHdr["bytes=".Length..].Split('-');
+                                long start = long.Parse(parts[0]);
+                                long end = string.IsNullOrEmpty(parts[1]) ? payload.Length - 1 : long.Parse(parts[1]);
+                                int len = (int)(end - start + 1);
+                                ctx.Response.StatusCode = 206;
+                                ctx.Response.Headers["Accept-Ranges"] = "bytes";
+                                ctx.Response.Headers["Content-Range"] = $"bytes {start}-{end}/{payload.Length}";
+                                ctx.Response.ContentLength64 = len;
+                                await ctx.Response.OutputStream.WriteAsync(payload.AsMemory((int)start, len));
+                            }
+                            else
+                            {
+                                ctx.Response.StatusCode = 200;
+                                ctx.Response.ContentLength64 = payload.Length;
+                                await ctx.Response.OutputStream.WriteAsync(payload);
+                            }
+                        }
+                        finally { try { ctx.Response.OutputStream.Close(); } catch { } }
+                    });
+                }
+            });
+
+            var temp = CreateTempDir();
+            try
+            {
+                var outFile = Path.Combine(temp, "test-release.zip");
+                var progressEvents = new List<UpdateProgress>();
+                UpdateService.DownloadFileAcceleratedAsync(
+                    $"http://127.0.0.1:{port}/Nebula.zip",
+                    outFile,
+                    payload.Length,
+                    "Nebula.zip",
+                    parallelStreams: 4,
+                    p => { lock (progressEvents) progressEvents.Add(p); },
+                    cts.Token).GetAwaiter().GetResult();
+
+                var downloaded = File.ReadAllBytes(outFile);
+                Assert(downloaded.AsSpan().SequenceEqual(payload), "4-stream downloaded bytes do not match source payload!");
+                Assert(rangeRequestsSeen >= 5, $"Expected probe + 4 parallel Range requests (>=5), got {rangeRequestsSeen}");
+                Assert(progressEvents.Count >= 1 && progressEvents[^1].DownloadedBytes == payload.Length, "Final progress event missing");
+            }
+            finally
+            {
+                cts.Cancel();
+                try { listener.Stop(); } catch { }
+                Directory.Delete(temp, recursive: true);
+            }
         });
 
         Console.WriteLine();

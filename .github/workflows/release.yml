@@ -88,21 +88,46 @@ jobs:
           $zipSha = (Get-FileHash $zipPath -Algorithm SHA256).Hash
           $exeSha = (Get-FileHash "$stage/Nebula.exe" -Algorithm SHA256).Hash
 
+          # Извлекаем реальные изменения для этой версии из CHANGELOG.md (секция "## v$ver")
+          $changelogSection = ""
+          if (Test-Path "CHANGELOG.md") {
+            $lines = Get-Content "CHANGELOG.md" -Encoding UTF8
+            $capturing = $false
+            $buf = New-Object System.Collections.Generic.List[string]
+            foreach ($line in $lines) {
+              if ($line -match "^##\s+v?$([regex]::Escape($ver))\b") {
+                $capturing = $true
+                continue
+              }
+              if ($capturing -and $line -match "^##\s+") {
+                break
+              }
+              if ($capturing) {
+                $buf.Add($line)
+              }
+            }
+            $changelogSection = ($buf -join "`n").Trim()
+          }
+
+          if ([string]::IsNullOrWhiteSpace($changelogSection)) {
+            $prevTag = git describe --tags --abbrev=0 "$tag^" 2>$null
+            $range = if ($prevTag) { "$prevTag..$tag" } else { "$tag" }
+            $commits = git log $range --pretty=format:"- %s" 2>$null
+            $changelogSection = "### Изменения`n" + ($commits -join "`n")
+          }
+
           @"
-          # Nebula $ver
+          # Nebula v$ver
 
-          Полностью собственный нативный клиент обхода DPI для Windows 10 / 11 (x64, self-contained — .NET устанавливать не нужно). Без ``winws2.exe``, без ``cygwin1.dll``, без Lua и сторонних скриптов — только наш пакетный движок **Nebula Core (.NET 9)** и подписанный драйвер ``WinDivert``.
+          $changelogSection
 
-          Распакуйте **весь архив целиком** (включая папку ``engine``) в локальную папку (например, ``C:\Nebula``) и запустите ``Nebula.exe``.
+          ---
 
-          ## Возможности Nebula v3
-          - **100% нативный пакетный движок Nebula Core (.NET 9)** — прямой цикл WinDivert 2.2 с 16 МБ буфером ядра, динамическая генерация Fake TLS 1.3 и QUIC Initial в памяти (любой белый SNI на лету), ``MultiSplit``, ``Disorder``, ``SeqOverlap``, ``HostFakeSplit``, ``BadTimestamp / BadSeqAck / AutoTTL / LowTTL / BadChecksum``, YouTube 4K Window Clamp, нативная дешифровка QUIC Initial (RFC 9001 HKDF + AES-128-GCM) и мгновенные индексы доменов (Trie) и CIDR (~50 нс).
-          - **Встроенный C# Адаптивный Оркестратор** — сам отслеживает RST, ретрансмиты и HTTP-редиректы за микросекунды, группирует 42 CDN-семейства (YouTube, Discord, SoundCloud, Roblox, Twitch, Cloudflare и др.) и закрепляет лучший рецепт.
-          - **Встроенный Telegram WS Proxy + QR-код** — второй независимый переключатель, живой QR-код для телефона по Wi-Fi (с автоправилом Firewall), радар DC1–DC5, Domain Fronting и CF Fallback.
-          - **Радар доменов (SNI + DNS Sniffer)** — 12-секундный перехват новых CDN-доменов любой игры или сайта с добавлением в обход в 1 клик.
-          - **Мастер «Настроить за 1 клик» + Автообновление (SHA-256) + Код профиля ``NEBULA1:...`` + Центр DNS/DoH + Nebula Sentinel**.
+          ### Установка и обновление
+          - **Если Nebula уже установлена:** откройте **Настройки → Проверить обновления → Установить обновление** (ваши настройки и списки сохранятся).
+          - **Первая установка:** распакуйте **весь архив целиком** (включая папку ``engine``) в локальную папку (например, ``C:\Nebula``) и запустите ``Nebula.exe`` (self-contained x64 — .NET устанавливать не нужно).
 
-          ## Контрольные суммы (SHA-256)
+          ### Контрольные суммы (SHA-256)
           ``````
           $zipName  $zipSha
           Nebula.exe  $exeSha

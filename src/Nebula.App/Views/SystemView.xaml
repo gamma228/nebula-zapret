@@ -11,25 +11,49 @@
 
             <!-- GitHub Auto-Update Card -->
             <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Margin="0,0,14,0">
-                        <TextBlock x:Name="UpdateTitleText" Text="Обновление Nebula" Style="{StaticResource SectionTitleStyle}" />
-                        <TextBlock x:Name="UpdateStatusText"
-                                   Text="Проверка свежих релизов из GitHub (gamma228/nebula-zapret) с контролем SHA-256 и сохранением ваших настроек."
-                                   FontSize="12"
-                                   Foreground="{DynamicResource InkSecondaryBrush}"
-                                   Margin="0,3,0,0"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="CheckUpdateBtn" Content="Проверить обновления" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnCheckUpdateClick" />
-                        <Button x:Name="InstallUpdateBtn" Content="Установить обновление" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" Click="OnInstallUpdateClick" />
-                    </StackPanel>
-                </Grid>
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                            <TextBlock x:Name="UpdateTitleText" Text="Обновление Nebula" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock x:Name="UpdateStatusText"
+                                       Text="Фоновое 4-поточное обновление из GitHub без остановки обхода DPI, игр и Discord (с проверкой SHA-256)."
+                                       FontSize="12"
+                                       Foreground="{DynamicResource InkSecondaryBrush}"
+                                       Margin="0,3,0,0"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="CheckUpdateBtn" Content="Проверить обновления" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnCheckUpdateClick" />
+                            <Button x:Name="InstallUpdateBtn" Content="Скачать обновление" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" Click="OnInstallUpdateClick" />
+                            <Button x:Name="CancelUpdateBtn" Content="Отмена" Style="{StaticResource SecondaryButton}" Visibility="Collapsed" Click="OnCancelUpdateClick" />
+                            <Button x:Name="ApplyNowBtn" Content="Перезапустить (~1 сек)" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="OnApplyNowClick" ToolTip="Мгновенная установка с автовозвратом обхода DPI и Telegram WS Proxy" />
+                            <Button x:Name="ApplyOnExitBtn" Content="Применить при закрытии" Style="{StaticResource SecondaryButton}" Visibility="Collapsed" Click="OnApplyOnExitClick" ToolTip="Не прерывать текущую игру или звонок в Discord — установить при выходе из Nebula" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ProgressBar x:Name="UpdateProgressBar"
+                                 Height="6"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="0"
+                                 Margin="0,10,0,0"
+                                 Visibility="Collapsed"
+                                 Foreground="{DynamicResource AccentBrush}"
+                                 Background="{DynamicResource SurfaceBrush}"
+                                 BorderThickness="0" />
+
+                    <TextBox x:Name="UpdateNotesBox"
+                             Style="{StaticResource NebulaEditorBox}"
+                             Height="115"
+                             Margin="0,10,0,0"
+                             IsReadOnly="True"
+                             TextWrapping="Wrap"
+                             Visibility="Collapsed" />
+                </StackPanel>
             </Border>
 
             <!-- Share / Import Profile One-Liner (NEBULA1:...) -->

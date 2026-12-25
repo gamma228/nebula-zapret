@@ -17,6 +17,7 @@ public partial class App : System.Windows.Application
         bool noElevate = e.Args.Any(a => a.Equals("--no-elevate", StringComparison.OrdinalIgnoreCase));
         bool minimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
         bool autoStartBypass = e.Args.Any(a => a.Equals("--autostart", StringComparison.OrdinalIgnoreCase));
+        bool autoStartTg = e.Args.Any(a => a.Equals("--autostart-tg", StringComparison.OrdinalIgnoreCase));
         string? screenshotPath = GetArgValue(e.Args, "--screenshot");
         string? initialPage = GetArgValue(e.Args, "--page");
 
@@ -53,7 +54,7 @@ public partial class App : System.Windows.Application
         var settings = store.Load();
         ThemeManager.Apply(Resources, settings.Theme);
 
-        var mainWindow = new MainWindow(paths, store, settings, autoStartBypass, minimized, screenshotPath, initialPage);
+        var mainWindow = new MainWindow(paths, store, settings, autoStartBypass, autoStartTg, minimized, screenshotPath, initialPage);
         MainWindow = mainWindow;
 
         if (!minimized && !settings.StartMinimized)

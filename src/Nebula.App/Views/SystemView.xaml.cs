@@ -13,6 +13,8 @@ public partial class SystemView : System.Windows.Controls.UserControl
 {
     private readonly AppStateController _controller;
     private UpdateReleaseInfo? _latestRelease;
+    private StagedUpdate? _stagedUpdate;
+    private CancellationTokenSource? _downloadCts;
     private bool _suppress;
 
     public SystemView(AppStateController controller)
@@ -48,9 +50,25 @@ public partial class SystemView : System.Windows.Controls.UserControl
             var (ok, release, msg) = await _controller.Updater.CheckForUpdateAsync();
             _latestRelease = release;
             UpdateStatusText.Text = msg;
-            InstallUpdateBtn.Visibility = ok && release is { IsNewerThanCurrent: true }
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+
+            bool hasNewer = ok && release is { IsNewerThanCurrent: true };
+            bool alreadyStagedSame = _stagedUpdate is not null && release is not null
+                && string.Equals(_stagedUpdate.Release.TagName, release.TagName, StringComparison.OrdinalIgnoreCase);
+
+            InstallUpdateBtn.Visibility = hasNewer && !alreadyStagedSame ? Visibility.Visible : Visibility.Collapsed;
+            ApplyNowBtn.Visibility = alreadyStagedSame ? Visibility.Visible : Visibility.Collapsed;
+            ApplyOnExitBtn.Visibility = alreadyStagedSame ? Visibility.Visible : Visibility.Collapsed;
+
+            if (hasNewer && !string.IsNullOrWhiteSpace(release!.ReleaseNotes))
+            {
+                UpdateNotesBox.Text = FormatReleaseNotesPreview(release.ReleaseNotes);
+                UpdateNotesBox.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                UpdateNotesBox.Visibility = Visibility.Collapsed;
+            }
+
             _controller.NotifyToast(msg, !ok);
         }
         finally
@@ -65,32 +83,140 @@ public partial class SystemView : System.Windows.Controls.UserControl
         if (_latestRelease is null)
             return;
 
-        InstallUpdateBtn.IsEnabled = false;
+        // ВАЖНО: НИКОГДА не останавливаем обход DPI и Telegram Proxy во время скачивания!
+        // Игры, звонки в Discord и сама загрузка с GitHub продолжают работать без обрыва.
+        _downloadCts?.Cancel();
+        _downloadCts?.Dispose();
+        _downloadCts = new CancellationTokenSource();
+
+        InstallUpdateBtn.Visibility = Visibility.Collapsed;
+        ApplyNowBtn.Visibility = Visibility.Collapsed;
+        ApplyOnExitBtn.Visibility = Visibility.Collapsed;
         CheckUpdateBtn.IsEnabled = false;
+        CancelUpdateBtn.IsEnabled = true;
+        CancelUpdateBtn.Visibility = Visibility.Visible;
+        UpdateProgressBar.Value = 0;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+
         try
         {
-            await _controller.TgProxy.StopAsync();
-            await _controller.Engine.StopAsync();
-
-            var (ok, msg) = await _controller.Updater.DownloadAndApplyUpdateAsync(
+            var (ok, staged, msg) = await _controller.Updater.StageUpdateAsync(
                 _latestRelease,
                 _controller.Paths,
-                step => Dispatcher.Invoke(() => UpdateStatusText.Text = step));
+                p => Dispatcher.BeginInvoke(() =>
+                {
+                    UpdateProgressBar.Value = p.Percent;
+                    UpdateStatusText.Text = p.StatusText;
+                }),
+                _downloadCts.Token);
 
             UpdateStatusText.Text = msg;
             _controller.NotifyToast(msg, !ok);
 
-            if (ok)
+            if (!ok || staged is null)
             {
-                await Task.Delay(500);
-                System.Windows.Application.Current.Shutdown(0);
+                InstallUpdateBtn.Visibility = Visibility.Visible;
+                UpdateProgressBar.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            UpdateService.CleanupStagedUpdate(_stagedUpdate);
+            _stagedUpdate = staged;
+            UpdateProgressBar.Value = 100;
+
+            bool isBypassRunning = _controller.Engine.CurrentStatus.State == EngineState.Running;
+            bool isTgRunning = _controller.TgProxy.CurrentStatus.State == Nebula.Core.Telegram.TgProxyState.Running;
+
+            if (!isBypassRunning && !isTgRunning)
+            {
+                // Если обход сейчас выключен — сразу ставим и перезапускаемся за ~1 сек!
+                await ApplyStagedNowAsync(staged, autoStartBypass: false, autoStartTg: false);
+            }
+            else
+            {
+                // Обход или Telegram Proxy активны (идёт игра или звонок в Discord): не обрываем!
+                // Даём выбрать мгновенный перезапуск (~1 сек с автовозвратом) или установку после закрытия.
+                UpdateStatusText.Text = $"Обновление {staged.Release.TagName} скачано и проверено (SHA-256 OK). Обход DPI и Discord не остановлены — выберите, когда применить:";
+                ApplyNowBtn.Visibility = Visibility.Visible;
+                ApplyOnExitBtn.Visibility = Visibility.Visible;
             }
         }
         finally
         {
-            InstallUpdateBtn.IsEnabled = true;
+            CancelUpdateBtn.Visibility = Visibility.Collapsed;
             CheckUpdateBtn.IsEnabled = true;
+            _downloadCts?.Dispose();
+            _downloadCts = null;
         }
+    }
+
+    private void OnCancelUpdateClick(object sender, RoutedEventArgs e)
+    {
+        _downloadCts?.Cancel();
+        CancelUpdateBtn.IsEnabled = false;
+        UpdateStatusText.Text = "Отменяю скачивание…";
+    }
+
+    private async void OnApplyNowClick(object sender, RoutedEventArgs e)
+    {
+        if (_stagedUpdate is null)
+            return;
+
+        ApplyNowBtn.IsEnabled = false;
+        ApplyOnExitBtn.IsEnabled = false;
+        bool wasBypassRunning = _controller.Engine.CurrentStatus.State == EngineState.Running;
+        bool wasTgRunning = _controller.TgProxy.CurrentStatus.State == Nebula.Core.Telegram.TgProxyState.Running;
+        await ApplyStagedNowAsync(_stagedUpdate, wasBypassRunning, wasTgRunning);
+    }
+
+    private void OnApplyOnExitClick(object sender, RoutedEventArgs e)
+    {
+        if (_stagedUpdate is null)
+            return;
+
+        _controller.PendingUpdateOnExit = _stagedUpdate;
+        ApplyOnExitBtn.Visibility = Visibility.Collapsed;
+        UpdateStatusText.Text = $"Запланировано: Nebula {_stagedUpdate.Release.TagName} установится автоматически при выходе из программы (текущая игра и Discord не затронуты).";
+        _controller.NotifyToast($"Обновление {_stagedUpdate.Release.TagName} применится при закрытии Nebula.");
+    }
+
+    private async Task ApplyStagedNowAsync(StagedUpdate staged, bool autoStartBypass, bool autoStartTg)
+    {
+        _controller.PendingUpdateOnExit = null;
+        UpdateStatusText.Text = $"Применяю {staged.Release.TagName} и перезапускаю Nebula (~1 сек)…";
+
+        // Останавливаем движки ТОЛЬКО в последнюю долю секунды перед подменой файлов!
+        await _controller.TgProxy.StopAsync();
+        await _controller.Engine.StopAsync();
+
+        var (ok, msg) = _controller.Updater.LaunchApplyScript(
+            staged,
+            relaunchAfterApply: true,
+            autoStartBypass: autoStartBypass,
+            autoStartTg: autoStartTg);
+
+        UpdateStatusText.Text = msg;
+        _controller.NotifyToast(msg, !ok);
+        if (ok)
+        {
+            await Task.Delay(150);
+            System.Windows.Application.Current.Shutdown(0);
+        }
+        else
+        {
+            ApplyNowBtn.IsEnabled = true;
+            ApplyOnExitBtn.IsEnabled = true;
+        }
+    }
+
+    private static string FormatReleaseNotesPreview(string raw)
+    {
+        // Обрезаем блок SHA-256 внизу, чтобы в окне обновлений сразу были видны изменения
+        var idx = raw.IndexOf("### Контрольные суммы", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+            idx = raw.IndexOf("## Контрольные суммы", StringComparison.OrdinalIgnoreCase);
+        var trimmed = idx > 0 ? raw[..idx].Trim() : raw.Trim();
+        return trimmed.Replace("\r\n", "\n").Trim();
     }
 
     private void OnCopyShareCodeClick(object sender, RoutedEventArgs e)

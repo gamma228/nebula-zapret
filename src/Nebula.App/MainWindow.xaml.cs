@@ -19,6 +19,7 @@ public partial class MainWindow : Window
 {
     private readonly AppStateController _controller;
     private readonly bool _autoStartBypass;
+    private readonly bool _autoStartTg;
     private readonly string? _screenshotPath;
     private readonly DispatcherTimer _uptimeTimer;
     private readonly DispatcherTimer _toastTimer;
@@ -41,6 +42,7 @@ public partial class MainWindow : Window
         SettingsStore store,
         NebulaSettings settings,
         bool autoStartBypass,
+        bool autoStartTg,
         bool startMinimized,
         string? screenshotPath,
         string? initialPage = null)
@@ -49,6 +51,7 @@ public partial class MainWindow : Window
 
         _controller = new AppStateController(paths, store, settings);
         _autoStartBypass = autoStartBypass || settings.AutoStartBypassOnLaunch;
+        _autoStartTg = autoStartTg || settings.TelegramProxy.AutoStartWithApp;
         _screenshotPath = screenshotPath;
 
         _dashboardView = new DashboardView(_controller, NavigateToOrchestrator, NavigateToStrategies, NavigateToDns, NavigateToTelegram);
@@ -145,7 +148,7 @@ public partial class MainWindow : Window
         if (_autoStartBypass && SystemToolsService.IsAdministrator())
             await _controller.StartActiveModeAsync();
 
-        if (_controller.Settings.TelegramProxy.AutoStartWithApp)
+        if (_autoStartTg)
             await _controller.StartTgProxyAsync();
 
         // Фоновая тихая проверка обновлений на GitHub
@@ -259,6 +262,7 @@ public partial class MainWindow : Window
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         await _controller.TgProxy.StopAsync();
         await _controller.Engine.StopAsync();
+        ApplyPendingUpdateOnExitIfAny();
         if (_trayIcon is not null)
         {
             _trayIcon.Visible = false;
@@ -268,6 +272,16 @@ public partial class MainWindow : Window
 
         _controller.Dispose();
         System.Windows.Application.Current.Shutdown(0);
+    }
+
+    private void ApplyPendingUpdateOnExitIfAny()
+    {
+        var pending = _controller.PendingUpdateOnExit;
+        if (pending is null)
+            return;
+
+        _controller.PendingUpdateOnExit = null;
+        _controller.Updater.LaunchApplyScript(pending, relaunchAfterApply: false, autoStartBypass: false, autoStartTg: false);
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -282,6 +296,7 @@ public partial class MainWindow : Window
         if (!_exiting)
         {
             _exiting = true;
+            ApplyPendingUpdateOnExitIfAny();
             _controller.Dispose();
             if (_trayIcon is not null)
             {

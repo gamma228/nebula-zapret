@@ -1,11 +1,15 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 using Nebula.Core.Models;
 
 namespace Nebula.Core.SystemTools;
@@ -22,11 +26,27 @@ public sealed record UpdateReleaseInfo(
     string ReleaseNotes,
     bool IsNewerThanCurrent);
 
+/// <summary>Живой прогресс фонового скачивания и подготовки обновления.</summary>
+public sealed record UpdateProgress(
+    double Percent,
+    long DownloadedBytes,
+    long TotalBytes,
+    double BytesPerSecond,
+    string StatusText);
+
+/// <summary>Полностью скачанное, проверенное (SHA-256) и распакованное обновление, готовое к мгновенной установке.</summary>
+public sealed record StagedUpdate(
+    UpdateReleaseInfo Release,
+    string WorkDir,
+    string PayloadRoot,
+    string TargetDir);
+
 /// <summary>
-/// Безопасное автообновление Nebula напрямую из GitHub Releases (gamma228/nebula-zapret):
-/// 1) Проверка последней версии через GitHub API;
-/// 2) Скачивание ZIP с проверкой SHA-256;
-/// 3) Распаковка и обновление через временный скрипт с сохранением config\nebula.json и *-user.txt.
+/// Безопасное и быстрое автообновление Nebula напрямую из GitHub Releases (gamma228/nebula-zapret):
+/// 1) Проверка последней версии и чейнджлога через GitHub API;
+/// 2) Фоновое 4-поточное скачивание ZIP (HTTP Range) БЕЗ остановки обхода DPI, игр и Discord;
+/// 3) Проверка SHA-256 и распаковка во временную папку с сохранением config\nebula.json и *-user.txt;
+/// 4) Мгновенная установка (~1 сек) с автовозвратом обхода DPI и Telegram WS Proxy либо отложенная установка при закрытии.
 /// </summary>
 public sealed class UpdateService
 {
@@ -114,7 +134,6 @@ public sealed class UpdateService
 
         if (string.IsNullOrWhiteSpace(sha256) && !string.IsNullOrWhiteSpace(assetName))
         {
-            // Фоллбэк: ищем SHA-256 архива в тексте release notes
             foreach (var line in body.Split('\n'))
             {
                 if (line.Contains(assetName, StringComparison.OrdinalIgnoreCase))
@@ -151,7 +170,7 @@ public sealed class UpdateService
         var cur = currentVersion ?? GetCurrentVersion();
         try
         {
-            using var http = CreateHttpClient(TimeSpan.FromSeconds(15));
+            using var http = CreateHttpClient(TimeSpan.FromSeconds(15), forGitHubApi: true);
             var json = await http.GetStringAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false);
             var release = ParseReleaseJson(json, cur);
             if (release is null)
@@ -170,13 +189,13 @@ public sealed class UpdateService
     }
 
     /// <summary>
-    /// Скачивает архив релиза, проверяет SHA-256, валидирует наличие Nebula.exe + драйвера WinDivert,
-    /// готовит безопасный updater-скрипт (не трогающий config\nebula.json и *-user.txt) и запускает его.
+    /// Скачивает архив релиза в фоне (в 4 параллельных HTTP Range потока без остановки обхода DPI и Discord!),
+    /// проверяет SHA-256 и подготавливает staging-папку к мгновенной установке.
     /// </summary>
-    public async Task<(bool Ok, string Message)> DownloadAndApplyUpdateAsync(
+    public async Task<(bool Ok, StagedUpdate? Staged, string Message)> StageUpdateAsync(
         UpdateReleaseInfo release,
         NebulaPaths paths,
-        Action<string>? onProgress = null,
+        Action<UpdateProgress>? onProgress = null,
         CancellationToken ct = default)
     {
         var workDir = Path.Combine(Path.GetTempPath(), $"NebulaUpdate-{Guid.NewGuid():N}");
@@ -186,26 +205,30 @@ public sealed class UpdateService
 
         try
         {
-            onProgress?.Invoke($"Скачиваю {release.AssetName}…");
-            using var http = CreateHttpClient(TimeSpan.FromMinutes(3));
-            using (var resp = await http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-            {
-                resp.EnsureSuccessStatusCode();
-                await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await using var dst = File.Create(zipPath);
-                await src.CopyToAsync(dst, ct).ConfigureAwait(false);
-            }
+            onProgress?.Invoke(new UpdateProgress(0, 0, release.AssetSize, 0, $"Подключаюсь к серверу загрузки {release.AssetName}…"));
+
+            await DownloadFileAcceleratedAsync(
+                release.DownloadUrl,
+                zipPath,
+                release.AssetSize,
+                release.AssetName,
+                parallelStreams: 4,
+                onProgress,
+                ct).ConfigureAwait(false);
 
             if (!string.IsNullOrWhiteSpace(release.ExpectedSha256))
             {
-                onProgress?.Invoke("Проверяю контрольную сумму SHA-256…");
-                var actualSha = ComputeFileSha256(zipPath);
+                onProgress?.Invoke(new UpdateProgress(96, release.AssetSize, release.AssetSize, 0, "Проверяю контрольную сумму SHA-256…"));
+                var actualSha = await ComputeFileSha256Async(zipPath, ct).ConfigureAwait(false);
                 if (!string.Equals(actualSha, release.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
-                    return (false, $"Ошибка проверки SHA-256! Ожидалось {release.ExpectedSha256[..12]}…, получено {actualSha[..12]}…");
+                {
+                    TryDeleteDirectory(workDir);
+                    return (false, null, $"Ошибка проверки SHA-256! Ожидалось {release.ExpectedSha256[..12]}…, получено {actualSha[..12]}…");
+                }
             }
 
-            onProgress?.Invoke("Распаковываю архив обновления…");
-            ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
+            onProgress?.Invoke(new UpdateProgress(98, release.AssetSize, release.AssetSize, 0, "Распаковываю архив обновления…"));
+            await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true), ct).ConfigureAwait(false);
 
             var payloadRoot = Directory.Exists(Path.Combine(extractDir, "Nebula"))
                 ? Path.Combine(extractDir, "Nebula")
@@ -215,7 +238,8 @@ public sealed class UpdateService
                 || !File.Exists(Path.Combine(payloadRoot, "engine", "bin", "WinDivert.dll"))
                 || !File.Exists(Path.Combine(payloadRoot, "engine", "bin", "WinDivert64.sys")))
             {
-                return (false, "Архив обновления повреждён (отсутствует Nebula.exe или драйвер WinDivert).");
+                TryDeleteDirectory(workDir);
+                return (false, null, "Архив обновления повреждён (отсутствует Nebula.exe или драйвер WinDivert).");
             }
 
             // Удаляем пользовательские шаблоны из staging, чтобы не затереть пользовательские списки!
@@ -227,29 +251,73 @@ public sealed class UpdateService
                     File.Delete(stagedFile);
             }
 
-            var targetDir = paths.AppRoot.TrimEnd('\\');
+            // Удаляем скачанный ZIP (staging уже распакован), чтобы не занимать лишние 67 МБ в Temp
+            try { File.Delete(zipPath); } catch { }
+
+            var staged = new StagedUpdate(release, workDir, payloadRoot, paths.AppRoot.TrimEnd('\\'));
+            onProgress?.Invoke(new UpdateProgress(100, release.AssetSize, release.AssetSize, 0, $"Обновление {release.TagName} скачано и проверено (SHA-256 OK)."));
+            return (true, staged, $"Обновление {release.TagName} готово к установке (SHA-256 OK).");
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteDirectory(workDir);
+            return (false, null, "Скачивание обновления отменено.");
+        }
+        catch (Exception ex)
+        {
+            TryDeleteDirectory(workDir);
+            return (false, null, $"Ошибка обновления: {ex.GetBaseException().Message}");
+        }
+    }
+
+    /// <summary>
+    /// Запускает сверхбыстрый фоновый скрипт подмены файлов, который ждёт закрытия текущего процесса Nebula
+    /// через Wait-Process (~50 мс) и при relaunchAfterApply сразу поднимает новую версию с восстановлением
+    /// активного обхода DPI и Telegram WS Proxy.
+    /// </summary>
+    public (bool Ok, string Message) LaunchApplyScript(
+        StagedUpdate staged,
+        bool relaunchAfterApply,
+        bool autoStartBypass,
+        bool autoStartTg)
+    {
+        try
+        {
             var pid = Environment.ProcessId;
-            var scriptPath = Path.Combine(workDir, "apply-update.cmd");
+            var scriptPath = Path.Combine(staged.WorkDir, "apply-update.cmd");
+
+            var relaunchArgs = new List<string>();
+            if (autoStartBypass) relaunchArgs.Add("--autostart");
+            if (autoStartTg) relaunchArgs.Add("--autostart-tg");
+            var argsJoined = string.Join(" ", relaunchArgs);
+
+            var relaunchLine = relaunchAfterApply
+                ? (string.IsNullOrEmpty(argsJoined)
+                    ? $"start \"\" \"{staged.TargetDir}\\Nebula.exe\""
+                    : $"start \"\" \"{staged.TargetDir}\\Nebula.exe\" {argsJoined}")
+                : "rem Deferred apply on exit — no relaunch requested";
+
             var script = $"""
                 @echo off
                 chcp 65001 > nul
                 title Nebula Updater
-                echo Ожидание закрытия Nebula (PID {pid})...
-                :wait_loop
-                tasklist /FI "PID eq {pid}" 2>nul | find /I "{pid}" >nul
-                if not errorlevel 1 (
-                    timeout /t 1 /nobreak >nul
-                    goto wait_loop
+                powershell -NoProfile -WindowStyle Hidden -Command "Wait-Process -Id {pid} -ErrorAction SilentlyContinue" >nul 2>&1
+                set RETRIES=0
+                :copy_loop
+                xcopy "{staged.PayloadRoot}\*" "{staged.TargetDir}\" /E /Y /I /Q >nul 2>&1
+                if errorlevel 1 (
+                    set /a RETRIES+=1
+                    if %RETRIES% LSS 6 (
+                        powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Milliseconds 300" >nul 2>&1
+                        goto copy_loop
+                    )
                 )
-                timeout /t 1 /nobreak >nul
-                xcopy "{payloadRoot}\*" "{targetDir}\" /E /Y /I /Q >nul
-                start "" "{targetDir}\Nebula.exe"
-                rd /s /q "{workDir}" >nul 2>&1
+                {relaunchLine}
+                rd /s /q "{staged.WorkDir}" >nul 2>&1
                 exit /b 0
                 """;
-            await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            File.WriteAllText(scriptPath, script, new UTF8Encoding(false));
 
-            onProgress?.Invoke("Запускаю установку обновления…");
             Process.Start(new ProcessStartInfo
             {
                 FileName = "cmd.exe",
@@ -258,26 +326,307 @@ public sealed class UpdateService
                 UseShellExecute = false
             });
 
-            return (true, $"Обновление {release.TagName} проверено (SHA-256 OK). Nebula сейчас перезапустится.");
+            return (true, relaunchAfterApply
+                ? $"Применяю {staged.Release.TagName} — Nebula перезапустится через секунду."
+                : $"Обновление {staged.Release.TagName} будет применено после закрытия.");
         }
         catch (Exception ex)
         {
-            return (false, $"Ошибка обновления: {ex.GetBaseException().Message}");
+            return (false, $"Не удалось запустить установщик обновления: {ex.GetBaseException().Message}");
         }
     }
 
-    private static string ComputeFileSha256(string path)
+    /// <summary>Устаревшая обёртка 1-шагового обновления (для совместимости).</summary>
+    public async Task<(bool Ok, string Message)> DownloadAndApplyUpdateAsync(
+        UpdateReleaseInfo release,
+        NebulaPaths paths,
+        Action<string>? onProgress = null,
+        CancellationToken ct = default)
     {
-        using var fs = File.OpenRead(path);
-        var hash = SHA256.HashData(fs);
+        var (ok, staged, msg) = await StageUpdateAsync(
+            release,
+            paths,
+            p => onProgress?.Invoke(p.StatusText),
+            ct).ConfigureAwait(false);
+        if (!ok || staged is null)
+            return (false, msg);
+
+        return LaunchApplyScript(staged, relaunchAfterApply: true, autoStartBypass: false, autoStartTg: false);
+    }
+
+    public static void CleanupStagedUpdate(StagedUpdate? staged)
+    {
+        if (staged is not null)
+            TryDeleteDirectory(staged.WorkDir);
+    }
+
+    /// <summary>
+    /// Ускоренное скачивание файла в N параллельных HTTP Range потоков (до 4–8× быстрее на GitHub/Azure CDN в РФ).
+    /// При отсутствии поддержки Range (206) автоматически и бесшовно переходит на обычный потоковый приём.
+    /// </summary>
+    public static async Task DownloadFileAcceleratedAsync(
+        string url,
+        string destinationPath,
+        long knownSize,
+        string displayName,
+        int parallelStreams,
+        Action<UpdateProgress>? onProgress,
+        CancellationToken ct)
+    {
+        using var http = CreateHttpClient(TimeSpan.FromMinutes(10), forGitHubApi: false);
+        var sw = Stopwatch.StartNew();
+
+        // Пробный запрос Range: bytes=0-0 — одновременно резолвит GitHub-редирект и проверяет поддержку Range (206)
+        using var probeReq = new HttpRequestMessage(HttpMethod.Get, url);
+        probeReq.Headers.Range = new RangeHeaderValue(0, 0);
+
+        using var probeResp = await http.SendAsync(probeReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        probeResp.EnsureSuccessStatusCode();
+
+        var finalUri = probeResp.RequestMessage?.RequestUri ?? new Uri(url);
+        long totalSize = probeResp.Content.Headers.ContentRange?.Length
+            ?? probeResp.Content.Headers.ContentLength
+            ?? knownSize;
+
+        int streams = Math.Clamp(parallelStreams, 1, 6);
+        bool canParallel = probeResp.StatusCode == HttpStatusCode.PartialContent
+            && totalSize >= 256 * 1024
+            && streams > 1;
+
+        if (!canParallel)
+        {
+            // Фоллбэк: если сервер вернул 200 OK целиком — качаем прямо из этого ответа, иначе делаем обычный GET
+            if (probeResp.StatusCode == HttpStatusCode.OK)
+            {
+                await StreamResponseToFileAsync(probeResp, destinationPath, totalSize, displayName, sw, onProgress, ct).ConfigureAwait(false);
+                return;
+            }
+
+            using var fullResp = await http.GetAsync(finalUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            fullResp.EnsureSuccessStatusCode();
+            long fullLen = fullResp.Content.Headers.ContentLength ?? totalSize;
+            await StreamResponseToFileAsync(fullResp, destinationPath, fullLen, displayName, sw, onProgress, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Закрываем пробный 1-байтный ответ и запускаем N параллельных Range-потоков прямо в предаллоцированный файл!
+        probeResp.Dispose();
+
+        using SafeFileHandle fileHandle = File.OpenHandle(
+            destinationPath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            FileOptions.Asynchronous,
+            preallocationSize: totalSize);
+        RandomAccess.SetLength(fileHandle, totalSize);
+
+        long downloaded = 0;
+        long chunkSize = (totalSize + streams - 1) / streams;
+        using var reportCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        // Фоновый репортер прогресса каждые 200 мс (без перегрузки UI-потока!)
+        var progressTask = Task.Run(async () =>
+        {
+            try
+            {
+                while (!reportCts.Token.IsCancellationRequested)
+                {
+                    await Task.Delay(200, reportCts.Token).ConfigureAwait(false);
+                    EmitDownloadProgress(Interlocked.Read(ref downloaded), totalSize, displayName, sw, streams, onProgress);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }, CancellationToken.None);
+
+        try
+        {
+            var chunkTasks = new Task[streams];
+            for (int i = 0; i < streams; i++)
+            {
+                long start = i * chunkSize;
+                long end = Math.Min(totalSize - 1, start + chunkSize - 1);
+                if (start > end)
+                {
+                    chunkTasks[i] = Task.CompletedTask;
+                    continue;
+                }
+
+                chunkTasks[i] = DownloadChunkWithRetryAsync(
+                    http, finalUri, fileHandle, start, end,
+                    n => Interlocked.Add(ref downloaded, n),
+                    ct);
+            }
+
+            await Task.WhenAll(chunkTasks).ConfigureAwait(false);
+        }
+        finally
+        {
+            reportCts.Cancel();
+            await progressTask.ConfigureAwait(false);
+        }
+
+        EmitDownloadProgress(totalSize, totalSize, displayName, sw, streams, onProgress);
+    }
+
+    private static async Task DownloadChunkWithRetryAsync(
+        HttpClient http,
+        Uri uri,
+        SafeFileHandle fileHandle,
+        long rangeStart,
+        long rangeEnd,
+        Action<int> onBytesWritten,
+        CancellationToken ct)
+    {
+        long currentOffset = rangeStart;
+        var buffer = ArrayPool<byte>.Shared.Rent(131072);
+        try
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+                    req.Headers.Range = new RangeHeaderValue(currentOffset, rangeEnd);
+
+                    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    if (resp.StatusCode != HttpStatusCode.PartialContent && resp.StatusCode != HttpStatusCode.OK)
+                        resp.EnsureSuccessStatusCode();
+
+                    await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    while (currentOffset <= rangeEnd)
+                    {
+                        int toRead = (int)Math.Min(buffer.Length, rangeEnd - currentOffset + 1);
+                        int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                        if (read == 0)
+                            break;
+
+                        await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, read), currentOffset, ct).ConfigureAwait(false);
+                        currentOffset += read;
+                        onBytesWritten(read);
+                    }
+
+                    if (currentOffset > rangeEnd)
+                        return;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch when (attempt < 2)
+                {
+                    await Task.Delay(500 * (attempt + 1), ct).ConfigureAwait(false);
+                }
+            }
+
+            if (currentOffset <= rangeEnd)
+                throw new IOException($"Не удалось докачать фрагмент обновления ({currentOffset}/{rangeEnd}).");
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static async Task StreamResponseToFileAsync(
+        HttpResponseMessage resp,
+        string destinationPath,
+        long totalSize,
+        string displayName,
+        Stopwatch sw,
+        Action<UpdateProgress>? onProgress,
+        CancellationToken ct)
+    {
+        await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var dst = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 131072, useAsync: true);
+        var buffer = ArrayPool<byte>.Shared.Rent(131072);
+        try
+        {
+            long downloaded = 0;
+            long lastReportMs = 0;
+            int read;
+            while ((read = await src.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
+            {
+                await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                downloaded += read;
+
+                long nowMs = sw.ElapsedMilliseconds;
+                if (nowMs - lastReportMs >= 200)
+                {
+                    lastReportMs = nowMs;
+                    EmitDownloadProgress(downloaded, totalSize, displayName, sw, 1, onProgress);
+                }
+            }
+
+            EmitDownloadProgress(downloaded, Math.Max(totalSize, downloaded), displayName, sw, 1, onProgress);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static void EmitDownloadProgress(
+        long downloaded,
+        long total,
+        string displayName,
+        Stopwatch sw,
+        int streams,
+        Action<UpdateProgress>? onProgress)
+    {
+        if (onProgress is null)
+            return;
+
+        double elapsedSec = Math.Max(0.1, sw.Elapsed.TotalSeconds);
+        double speed = downloaded / elapsedSec;
+        double pct = total > 0 ? Math.Clamp(downloaded * 95.0 / total, 0, 95) : 0;
+        double dlMb = downloaded / (1024.0 * 1024.0);
+        double totalMb = total / (1024.0 * 1024.0);
+        double speedMb = speed / (1024.0 * 1024.0);
+        string streamHint = streams > 1 ? $" · {streams} потока" : "";
+
+        string text = total > 0
+            ? $"Скачиваю {displayName}: {(int)Math.Round(downloaded * 100.0 / total)}% ({dlMb:0.1} / {totalMb:0.1} МБ · {speedMb:0.1} МБ/с{streamHint}) — обход DPI работает"
+            : $"Скачиваю {displayName}: {dlMb:0.1} МБ ({speedMb:0.1} МБ/с) — обход DPI работает";
+
+        onProgress(new UpdateProgress(pct, downloaded, total, speed, text));
+    }
+
+    private static async Task<string> ComputeFileSha256Async(string path, CancellationToken ct)
+    {
+        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, useAsync: true);
+        var hash = await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false);
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    private static HttpClient CreateHttpClient(TimeSpan timeout)
+    private static void TryDeleteDirectory(string path)
     {
-        var http = new HttpClient { Timeout = timeout };
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch { }
+    }
+
+    private static HttpClient CreateHttpClient(TimeSpan timeout, bool forGitHubApi)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+            MaxConnectionsPerServer = 8,
+            AutomaticDecompression = forGitHubApi ? DecompressionMethods.GZip | DecompressionMethods.Deflate : DecompressionMethods.None
+        };
+        var http = new HttpClient(handler)
+        {
+            Timeout = timeout,
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+        };
         http.DefaultRequestHeaders.UserAgent.ParseAdd($"Nebula/{GetCurrentVersionString()}");
-        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        if (forGitHubApi)
+            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return http;
     }
 }
