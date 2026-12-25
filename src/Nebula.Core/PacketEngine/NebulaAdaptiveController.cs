@@ -37,15 +37,17 @@ public sealed class NebulaAdaptiveController
         "googlevideo.com", "ytimg.com", "ggpht.com", "youtube.com", "youtubei.googleapis.com",
         "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com",
         "cloudflare.com", "cloudflare.net", "cdnjs.cloudflare.com", "r2.cloudflarestorage.com", "r2.dev",
-        "cloudfront.net", "fastly.net",
+        "cloudfront.net", "fastly.net", "akamaized.net", "edgesuite.net",
         "ttvnw.net", "jtvnw.net", "twitch.tv",
         "steamstatic.com", "steamcontent.com", "steampowered.com", "steamcommunity.com",
         "rbxcdn.com", "roblox.com", "rbxtrk.com", "rbxinfra.net",
-        "vrchat.com", "vrchat.cloud",
-        "cdninstagram.com", "instagram.com", "twimg.com",
+        "vrchat.com", "vrchat.cloud", "epicgames.com", "riotgames.com", "xboxlive.com", "playstation.net",
+        "cdninstagram.com", "instagram.com", "twimg.com", "x.com",
         "spotify.com", "scdn.co", "spotifycdn.com",
         "soundcloud.com", "sndcdn.com", "soundcloud.cloud",
-        "oaiusercontent.com", "oaistatic.com", "githubusercontent.com"
+        "oaiusercontent.com", "oaistatic.com", "openai.com", "chatgpt.com", "claude.ai", "anthropic.com",
+        "githubusercontent.com", "github.com", "githubassets.com",
+        "reddit.com", "redd.it", "redditmedia.com", "vimeocdn.com", "telegram.org"
     ];
 
     private sealed class HostRecord
@@ -150,6 +152,46 @@ public sealed class NebulaAdaptiveController
             int idx = Math.Clamp(recipeIndex, 0, _globalRecipeScores.Length - 1);
             _globalRecipeScores[idx] = Math.Clamp(_globalRecipeScores[idx] + delta, -50, 50);
         }
+    }
+
+    private int GetGlobalScore(int recipeIndex)
+    {
+        lock (_globalScoreLock)
+            return _globalRecipeScores[Math.Clamp(recipeIndex, 0, _globalRecipeScores.Length - 1)];
+    }
+
+    /// <summary>
+    /// Выбирает следующий ортогональный рецепт для бесшовного переключения на ретрансмите ClientHello:
+    /// предпочитает рецепт с другим способом отравления (PoisonMode) и положительным глобальным рейтингом.
+    /// </summary>
+    public int GetNextOrthogonalRecipeIndex(int currentIndex)
+    {
+        if (_recipes.Count <= 1)
+            return 0;
+
+        int cur = Math.Clamp(currentIndex, 0, _recipes.Count - 1);
+        var curRecipe = _recipes[cur];
+        int bestIdx = (cur + 1) % _recipes.Count;
+        int bestRank = int.MinValue;
+
+        for (int step = 1; step < _recipes.Count; step++)
+        {
+            int cand = (cur + step) % _recipes.Count;
+            var candRecipe = _recipes[cand];
+            int rank = 0;
+            if (candRecipe.PoisonMode != curRecipe.PoisonMode)
+                rank += 4;
+            if (GetGlobalScore(cand) > 0)
+                rank += 3;
+
+            if (rank > bestRank)
+            {
+                bestRank = rank;
+                bestIdx = cand;
+            }
+        }
+
+        return bestIdx;
     }
 
     public int ActiveFlowCount => _flows.Count;
@@ -371,15 +413,24 @@ public sealed class NebulaAdaptiveController
             rec.Scores[cur] = Math.Max(-20, rec.Scores[cur] - 2);
             UpdateGlobalScore(cur, -2);
 
-            // Выбираем следующий лучший рецепт по адаптивному скорингу
+            // Умная ортогональная ротация: при сбое предпочитаем рецепт с ДРУГИМ способом отравления
+            // и высоким адаптивным рейтингом, чтобы не тратить попытки на похожие варианты!
             int bestIdx = (cur + 1) % _recipes.Count;
-            int bestScore = int.MinValue;
+            int bestRank = int.MinValue;
+            var failedRecipe = _recipes[cur];
             for (int step = 1; step < _recipes.Count; step++)
             {
                 int cand = (cur + step) % _recipes.Count;
-                if (rec.Scores[cand] > bestScore)
+                var candRecipe = _recipes[cand];
+                int rank = rec.Scores[cand] * 10;
+                if (candRecipe.PoisonMode != failedRecipe.PoisonMode)
+                    rank += 4;
+                if (GetGlobalScore(cand) > 0)
+                    rank += 3;
+
+                if (rank > bestRank)
                 {
-                    bestScore = rec.Scores[cand];
+                    bestRank = rank;
                     bestIdx = cand;
                 }
             }

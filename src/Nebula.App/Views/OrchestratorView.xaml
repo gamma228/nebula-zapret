@@ -12,7 +12,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                     <TextBlock Text="Умный оркестратор Nebula" Style="{StaticResource PageTitleStyle}" />
-                    <TextBlock Text="Нативный C# автопилот Nebula Core: сам отслеживает RST/дропы и подбирает лучший рецепт отдельно для каждого из 42 CDN-семейств"
+                    <TextBlock Text="Нативный C# автопилот Nebula Core: 25 рецептов, ортогональная ротация и отдельное обучение для 60 CDN-семейств"
                                Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <Button x:Name="ActivateOrchBtn"
@@ -35,9 +35,9 @@
                         <TextBlock x:Name="ProfileSummaryText" Text="Сбалансированный: 3 сбоя / 60 сек · 3 ретрансмита · быстрый RST включён" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,3,0,0" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="Быстрая реакция" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnFastProfileClick" ToolTip="fails=2, time=45s, retrans=2, reset=on" />
-                        <Button Content="Сбалансированный" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnBalancedProfileClick" ToolTip="fails=3, time=60s, retrans=3, reset=on" />
-                        <Button Content="Бережный" Style="{StaticResource SecondaryButton}" Click="OnGentleProfileClick" ToolTip="fails=5, time=90s, retrans=4, reset=off" />
+                        <Button Content="Быстрая реакция" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnFastProfileClick" ToolTip="fails=2, time=45s, retrans=2, reset=off (бесшовная смена на ретрансмите)" />
+                        <Button Content="Сбалансированный" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnBalancedProfileClick" ToolTip="fails=2, time=60s, retrans=3, reset=off" />
+                        <Button Content="Бережный" Style="{StaticResource SecondaryButton}" Click="OnGentleProfileClick" ToolTip="fails=4, time=90s, retrans=4, reset=off" />
                     </StackPanel>
                 </Grid>
             </Border>
@@ -55,8 +55,14 @@
                     <StackPanel>
                         <Grid Margin="0,0,0,10">
                             <StackPanel>
-                                <TextBlock Text="Кольцо стратегий (порядок ротации)" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="При сбое DPI оркестратор автоматически переключает домен на следующий рецепт по списку" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="Кольцо стратегий (порядок ортогональной ротации)" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="При сбое DPI оркестратор автоматически переключает домен на следующий рецепт с другим методом обхода" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,8" TextWrapping="Wrap" />
+                                <WrapPanel Margin="0,0,0,2">
+                                    <Button Content="Компактный (6)" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnRingCompactClick" ToolTip="6 самых быстрых ортогональных универсальных рецептов" />
+                                    <Button Content="Универсальный (16)" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnRingUniversalClick" ToolTip="Рекомендуемое кольцо по умолчанию (16 zero-overhead рецептов, 100% скорость загрузок)" />
+                                    <Button Content="Все быстрые (22)" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnRingAllFastClick" ToolTip="Все 22 zero-overhead рецепта без перехвата загрузок" />
+                                    <Button Content="Полный арсенал (25)" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,0,6" Click="OnRingAllFullClick" ToolTip="Все 25 рецептов включая Deep SeqOverlap и 2×/3× TLS Record Split" />
+                                </WrapPanel>
                             </StackPanel>
                         </Grid>
 
@@ -160,7 +166,7 @@
                                 <TextBlock Grid.Column="0" Text="Обученные домены" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                                     <Button Content="Сброс памяти" Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="0,0,6,0" Click="OnResetMemoryClick" ToolTip="Очистить таблицу обученных доменов" />
-                                    <Button Content="Команда" Style="{StaticResource SecondaryButton}" Padding="8,3" Click="OnCopyCompiledClick" ToolTip="Скопировать итоговую команду winws2.exe" />
+                                    <Button Content="Команда" Style="{StaticResource SecondaryButton}" Padding="8,3" Click="OnCopyCompiledClick" ToolTip="Скопировать конфигурацию нативного оркестратора Nebula" />
                                 </StackPanel>
                             </Grid>
                             <TextBox x:Name="EventsBox"

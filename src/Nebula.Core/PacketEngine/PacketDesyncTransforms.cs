@@ -11,7 +11,10 @@ public enum FakePoisonMode
     BadChecksum,
     AutoTtl,
     BadMd5Sig,
-    HybridTtlMd5
+    HybridTtlMd5,
+    BadAckOnly,
+    HybridTsMd5,
+    HybridBadAckAutoTtl
 }
 
 /// <summary>Метод сегментации реального TLS ClientHello / HTTP пакета.</summary>
@@ -22,7 +25,9 @@ public enum TcpSplitMode
     Disorder,
     SeqOverlap,
     HostFakeSplit,
-    MicroDisorder
+    MicroDisorder,
+    FakeDisorder,
+    HostFakeDisorder
 }
 
 /// <summary>Описатель одного нативного рецепта обхода DPI в движке Nebula v3.2.</summary>
@@ -89,8 +94,15 @@ public static class PacketDesyncTransforms
         "www.sferum.ru",
         "max.ru",
         "5ka.ru",
+        "yandex.ru",
+        "vk.com",
+        "ozon.ru",
+        "rutube.ru",
         "www.google.com"
     ];
+
+    public static bool UsesAutoTtl(FakePoisonMode mode) =>
+        mode is FakePoisonMode.AutoTtl or FakePoisonMode.HybridTtlMd5 or FakePoisonMode.HybridBadAckAutoTtl;
 
     public static List<byte[]> BuildTcpDesyncPackets(
         ReadOnlySpan<byte> originalPacket,
@@ -148,16 +160,24 @@ public static class PacketDesyncTransforms
             workParsed = PacketParser.Parse(workPacketBuf);
         }
 
-        // 1. Fake STUN decoy (всегда через безопасный BadSeqAck/MD5Sig/Hybrid, чтобы никогда не протёк в TLS-поток сервера)
+        // В режиме FakeDisorder фейки вставляются МЕЖДУ сегментами (tail -> fakes -> head),
+        // чтобы stateful DPI, буферизующий хвост, первым делом принял белый фейк на Seq=S!
+        var fakeTarget = recipe.SplitMode == TcpSplitMode.FakeDisorder
+            ? new List<byte[]>(12)
+            : output;
+
+        // 1. Fake STUN decoy (всегда через безопасный BadSeqAck/BadAckOnly/MD5Sig/Hybrid, чтобы никогда не протёк в TLS-поток сервера)
         if (recipe.SendFakeStun)
         {
             var stunPayload = SyntheticPackets.BuildFakeStunBindingRequest();
-            var stunPoison = recipe.PoisonMode is FakePoisonMode.LowTtl or FakePoisonMode.AutoTtl or FakePoisonMode.BadMd5Sig or FakePoisonMode.HybridTtlMd5
+            var stunPoison = recipe.PoisonMode is FakePoisonMode.LowTtl or FakePoisonMode.AutoTtl
+                or FakePoisonMode.BadMd5Sig or FakePoisonMode.HybridTtlMd5
+                or FakePoisonMode.BadAckOnly or FakePoisonMode.HybridTsMd5 or FakePoisonMode.HybridBadAckAutoTtl
                 ? recipe.PoisonMode
                 : FakePoisonMode.BadSeqAck;
             int reps = Math.Clamp(recipe.FakeRepeats / 2, 1, 6);
             for (int r = 0; r < reps; r++)
-                output.Add(BuildPoisonedTcpFake(workPacket, workParsed, stunPayload, stunPoison, recipe.FakeTtl, observedServerTtl, serverConfirmedTimestamps, r));
+                fakeTarget.Add(BuildPoisonedTcpFake(workPacket, workParsed, stunPayload, stunPoison, recipe.FakeTtl, observedServerTtl, serverConfirmedTimestamps, r));
         }
 
         // 2. Fake Zero4 decoy (приём против жёсткого ТСПУ)
@@ -166,10 +186,10 @@ public static class PacketDesyncTransforms
             ReadOnlySpan<byte> zero4 = [0x00, 0x00, 0x00, 0x00];
             int reps = Math.Clamp(recipe.FakeRepeats / 2, 1, 6);
             for (int r = 0; r < reps; r++)
-                output.Add(BuildPoisonedTcpFake(workPacket, workParsed, zero4, FakePoisonMode.BadSeqAck, recipe.FakeTtl, observedServerTtl, serverConfirmedTimestamps, r));
+                fakeTarget.Add(BuildPoisonedTcpFake(workPacket, workParsed, zero4, FakePoisonMode.BadSeqAck, recipe.FakeTtl, observedServerTtl, serverConfirmedTimestamps, r));
         }
 
-        // 3. Fake TLS 1.3 ClientHello с выбранным белым SNI (или ротацией 4 разных белых SNI в одном пакете!)
+        // 3. Fake TLS 1.3 ClientHello с выбранным белым SNI (или ротацией 8 разных белых SNI в одном пакете!)
         if (recipe.SendFakeTls && l7.Kind == L7PayloadKind.TlsClientHello)
         {
             int fakeSize = Math.Max(517, Math.Min(workParsed.PayloadLength, 680));
@@ -181,11 +201,11 @@ public static class PacketDesyncTransforms
             for (int r = 0; r < reps; r++)
             {
                 var fakeTls = singleFake ?? SyntheticPackets.BuildFakeTlsClientHello(RotatingWhiteSnis[r % RotatingWhiteSnis.Length], fakeSize);
-                output.Add(BuildPoisonedTcpFake(workPacket, workParsed, fakeTls, recipe.PoisonMode, recipe.FakeTtl, observedServerTtl, serverConfirmedTimestamps, r));
+                fakeTarget.Add(BuildPoisonedTcpFake(workPacket, workParsed, fakeTls, recipe.PoisonMode, recipe.FakeTtl, observedServerTtl, serverConfirmedTimestamps, r));
             }
         }
 
-        // 4. Сегментация реального пакета (MultiSplit / Disorder / MicroDisorder / Safe Deep SeqOverlap / HostFakeSplit)
+        // 4. Сегментация реального пакета (MultiSplit / Disorder / FakeDisorder / MicroDisorder / Safe Deep SeqOverlap / HostFakeSplit / HostFakeDisorder)
         List<int> splitPoints;
         if (tlsRecordBoundaries is { Length: > 0 })
         {
@@ -210,6 +230,9 @@ public static class PacketDesyncTransforms
 
         if (recipe.SplitMode == TcpSplitMode.None || splitPoints.Count == 0)
         {
+            if (recipe.SplitMode == TcpSplitMode.FakeDisorder && fakeTarget.Count > 0)
+                output.AddRange(fakeTarget);
+
             var clone = workPacket[..workParsed.TotalLength].ToArray();
             if (recipe.ZeroIpId && !workParsed.IsIPv6)
             {
@@ -222,9 +245,12 @@ public static class PacketDesyncTransforms
             return output;
         }
 
-        if (recipe.SplitMode == TcpSplitMode.HostFakeSplit && seqDelta == 0 && workL7.HostOffsetInPayload > 0 && workL7.HostLength > 2)
+        if (recipe.SplitMode is TcpSplitMode.HostFakeSplit or TcpSplitMode.HostFakeDisorder
+            && seqDelta == 0 && workL7.HostOffsetInPayload > 0 && workL7.HostLength > 2)
         {
-            BuildHostFakeSplitSegments(output, workPacket, workParsed, workL7, recipe, observedServerTtl, serverConfirmedTimestamps);
+            BuildHostFakeSplitSegments(
+                output, workPacket, workParsed, workL7, recipe, observedServerTtl, serverConfirmedTimestamps,
+                reverseOrder: recipe.SplitMode == TcpSplitMode.HostFakeDisorder);
             return output;
         }
 
@@ -236,10 +262,21 @@ public static class PacketDesyncTransforms
             return output;
         }
 
-        // MultiSplit / Disorder / MicroDisorder
+        // MultiSplit / Disorder / FakeDisorder / MicroDisorder
         var segments = SliceTcpPayloadIntoPackets(workPacket, workParsed, splitPoints, recipe.ZeroIpId);
-        if (recipe.SplitMode is TcpSplitMode.Disorder or TcpSplitMode.MicroDisorder)
+        if (recipe.SplitMode == TcpSplitMode.FakeDisorder && segments.Count >= 2)
         {
+            // Сначала хвост(ы) в обратном порядке -> затем отравленный фейк на Seq=S -> затем реальная голова на Seq=S
+            for (int i = segments.Count - 1; i >= 1; i--)
+                output.Add(segments[i]);
+            output.AddRange(fakeTarget);
+            output.Add(segments[0]);
+        }
+        else if (recipe.SplitMode is TcpSplitMode.Disorder or TcpSplitMode.MicroDisorder or TcpSplitMode.FakeDisorder)
+        {
+            if (recipe.SplitMode == TcpSplitMode.FakeDisorder && fakeTarget.Count > 0)
+                output.AddRange(fakeTarget);
+
             // Отправляем сегменты в обратном порядке (tail -> head): stateless и ограниченные stateful DPI не собирают SNI!
             for (int i = segments.Count - 1; i >= 0; i--)
                 output.Add(segments[i]);
@@ -741,20 +778,18 @@ public static class PacketDesyncTransforms
         in L7InspectResult l7,
         NativeDesyncRecipe recipe,
         byte? observedServerTtl,
-        bool serverConfirmedTimestamps)
+        bool serverConfirmedTimestamps,
+        bool reverseOrder = false)
     {
         int hostStart = l7.HostOffsetInPayload;
         int hostLen = l7.HostLength;
         int hostEnd = hostStart + hostLen;
 
-        // 1. Часть до SNI
-        if (hostStart > 0)
-        {
-            var pre = SliceSingleTcpSegment(originalPacket, parsed, 0, hostStart, recipe.ZeroIpId, clearPsh: true, ipIdOffset: 1);
-            output.Add(pre);
-        }
+        byte[]? pre = hostStart > 0
+            ? SliceSingleTcpSegment(originalPacket, parsed, 0, hostStart, recipe.ZeroIpId, clearPsh: true, ipIdOffset: 1)
+            : null;
 
-        // 2. Отравленный фейк на месте SNI с поддельным доменом (www.google.com / sferum)
+        // Отравленный фейк на месте SNI с поддельным доменом (www.google.com / sferum / vk / max)
         var fakeHostBytes = System.Text.Encoding.ASCII.GetBytes(recipe.FakeTlsSni);
         var fakeSlice = new byte[hostLen];
         for (int i = 0; i < hostLen; i++)
@@ -762,17 +797,30 @@ public static class PacketDesyncTransforms
 
         var fakeHostPkt = BuildPoisonedTcpFakeAtOffset(
             originalPacket, parsed, fakeSlice, hostStart, recipe.PoisonMode, recipe.FakeTtl, observedServerTtl, serverConfirmedTimestamps);
-        output.Add(fakeHostPkt);
 
-        // 3. Реальный SNI, разбитый на 2 половинки
         int mid = hostStart + hostLen / 2;
-        output.Add(SliceSingleTcpSegment(originalPacket, parsed, hostStart, mid - hostStart, recipe.ZeroIpId, clearPsh: true, ipIdOffset: 2));
-        output.Add(SliceSingleTcpSegment(originalPacket, parsed, mid, hostEnd - mid, recipe.ZeroIpId, clearPsh: true, ipIdOffset: 3));
+        var sni1 = SliceSingleTcpSegment(originalPacket, parsed, hostStart, mid - hostStart, recipe.ZeroIpId, clearPsh: true, ipIdOffset: 2);
+        var sni2 = SliceSingleTcpSegment(originalPacket, parsed, mid, hostEnd - mid, recipe.ZeroIpId, clearPsh: true, ipIdOffset: 3);
+        byte[]? tail = hostEnd < parsed.PayloadLength
+            ? SliceSingleTcpSegment(originalPacket, parsed, hostEnd, parsed.PayloadLength - hostEnd, recipe.ZeroIpId, clearPsh: false, ipIdOffset: 4)
+            : null;
 
-        // 4. Оставшийся хвост ClientHello
-        if (hostEnd < parsed.PayloadLength)
+        if (reverseOrder)
         {
-            output.Add(SliceSingleTcpSegment(originalPacket, parsed, hostEnd, parsed.PayloadLength - hostEnd, recipe.ZeroIpId, clearPsh: false, ipIdOffset: 4));
+            // HostFakeDisorder: хвост -> 2-я половина SNI -> отравленный фейковый SNI -> 1-я половина SNI -> префикс!
+            if (tail is not null) output.Add(tail);
+            output.Add(sni2);
+            output.Add(fakeHostPkt);
+            output.Add(sni1);
+            if (pre is not null) output.Add(pre);
+        }
+        else
+        {
+            if (pre is not null) output.Add(pre);
+            output.Add(fakeHostPkt);
+            output.Add(sni1);
+            output.Add(sni2);
+            if (tail is not null) output.Add(tail);
         }
     }
 
@@ -824,19 +872,23 @@ public static class PacketDesyncTransforms
     {
         // Применяем выбранный метод отравления, чтобы сервер гарантированно отбросил фейк
         var effectiveMode = poisonMode;
-        if (effectiveMode == FakePoisonMode.BadTimestamp && (parsed.TcpTimestampValOffset <= 0 || !serverConfirmedTimestamps))
+        bool hasConfirmedTs = parsed.TcpTimestampValOffset > 0 && serverConfirmedTimestamps;
+        if (effectiveMode == FakePoisonMode.BadTimestamp && !hasConfirmedTs)
             effectiveMode = FakePoisonMode.BadSeqAck; // Безопасный фоллбэк, если сервер/маршрут не подтвердил TCP Timestamps!
         if (effectiveMode == FakePoisonMode.BadMd5Sig && parsed.L4HeaderLength + 20 > 60)
-            effectiveMode = FakePoisonMode.BadSeqAck;
+            effectiveMode = FakePoisonMode.BadAckOnly;
         if (effectiveMode == FakePoisonMode.HybridTtlMd5 && parsed.L4HeaderLength + 20 > 60)
-            effectiveMode = FakePoisonMode.AutoTtl;
+            effectiveMode = FakePoisonMode.HybridBadAckAutoTtl;
+        if (effectiveMode == FakePoisonMode.HybridTsMd5 && parsed.L4HeaderLength + 20 > 60)
+            effectiveMode = hasConfirmedTs ? FakePoisonMode.BadTimestamp : FakePoisonMode.BadAckOnly;
 
-        if (effectiveMode is FakePoisonMode.BadMd5Sig or FakePoisonMode.HybridTtlMd5)
+        if (effectiveMode is FakePoisonMode.BadMd5Sig or FakePoisonMode.HybridTtlMd5 or FakePoisonMode.HybridTsMd5)
         {
             byte? hybridTtl = effectiveMode == FakePoisonMode.HybridTtlMd5
                 ? ComputeAutoTtl(observedServerTtl, fakeTtl)
                 : null;
-            return BuildTcpMd5SigFake(originalPacket, parsed, fakePayload, seqOffset, repeatIndex, hybridTtl);
+            bool poisonTs = effectiveMode == FakePoisonMode.HybridTsMd5 && hasConfirmedTs;
+            return BuildTcpMd5SigFake(originalPacket, parsed, fakePayload, seqOffset, repeatIndex, hybridTtl, poisonTs);
         }
 
         int hdrLen = parsed.PayloadOffset;
@@ -858,6 +910,19 @@ public static class PacketDesyncTransforms
             case FakePoisonMode.BadSeqAck:
                 BinaryPrimitives.WriteUInt32BigEndian(pkt.AsSpan(parsed.L4Offset + 4, 4), unchecked(parsed.TcpSeq + (uint)seqOffset - 10000u));
                 BinaryPrimitives.WriteUInt32BigEndian(pkt.AsSpan(parsed.L4Offset + 8, 4), unchecked(parsed.TcpAck - 66000u));
+                PacketParser.ComputeChecksums(pkt);
+                break;
+
+            case FakePoisonMode.BadAckOnly:
+                // Точный Seq=S (stateful ТСПУ принимает фейк в поток!), но ACK вне окна (RFC 5961 — сервер тихо отбрасывает без RST)
+                BinaryPrimitives.WriteUInt32BigEndian(pkt.AsSpan(parsed.L4Offset + 8, 4), unchecked(parsed.TcpAck - 66000u));
+                PacketParser.ComputeChecksums(pkt);
+                break;
+
+            case FakePoisonMode.HybridBadAckAutoTtl:
+                // Двойная защита: точный Seq=S + ACK вне окна + AutoTTL по числу хопов до сервера
+                BinaryPrimitives.WriteUInt32BigEndian(pkt.AsSpan(parsed.L4Offset + 8, 4), unchecked(parsed.TcpAck - 66000u));
+                SetPacketTtl(pkt, parsed.IsIPv6, ComputeAutoTtl(observedServerTtl, fakeTtl));
                 PacketParser.ComputeChecksums(pkt);
                 break;
 
@@ -885,6 +950,7 @@ public static class PacketDesyncTransforms
     /// Добавляет RFC 2385 TCP Option 19 (MD5 Signature, 18 байт + 2 NOP = 20 байт):
     /// ядро Linux (Cloudflare/Discord/Google/YouTube) тихо отбрасывает такой пакет без RST вне зависимости от TTL и Timestamps,
     /// а ТСПУ игнорирует неизвестную TCP-опцию и принимает белый Fake ClientHello!
+    /// Опционально комбинируется с AutoTTL (HybridTtlMd5) или сдвигом TSval (HybridTsMd5).
     /// </summary>
     private static byte[] BuildTcpMd5SigFake(
         ReadOnlySpan<byte> originalPacket,
@@ -892,7 +958,8 @@ public static class PacketDesyncTransforms
         ReadOnlySpan<byte> fakePayload,
         int seqOffset,
         int repeatIndex,
-        byte? ttlOverride = null)
+        byte? ttlOverride = null,
+        bool poisonTimestamp = false)
     {
         int oldHdrLen = parsed.PayloadOffset;
         int newL4HdrLen = parsed.L4HeaderLength + 20;
@@ -911,6 +978,12 @@ public static class PacketDesyncTransforms
 
         // Обновляем Data Offset в TCP-заголовке
         pkt[parsed.L4Offset + 12] = (byte)(((newL4HdrLen / 4) << 4) | (pkt[parsed.L4Offset + 12] & 0x0F));
+
+        if (poisonTimestamp && parsed.TcpTimestampValOffset > 0 && parsed.TcpTimestampValOffset + 4 <= oldHdrLen)
+        {
+            uint origTs = BinaryPrimitives.ReadUInt32BigEndian(pkt.AsSpan(parsed.TcpTimestampValOffset, 4));
+            BinaryPrimitives.WriteUInt32BigEndian(pkt.AsSpan(parsed.TcpTimestampValOffset, 4), unchecked(origTs - 600000u));
+        }
 
         fakePayload.CopyTo(pkt.AsSpan(newHdrLen));
         PatchIpLengthAndId(pkt, parsed.IsIPv6, parsed.IpHeaderLength, zeroIpId: true, (ushort)(repeatIndex + 10));

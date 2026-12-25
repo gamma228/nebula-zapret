@@ -49,8 +49,12 @@ public sealed class StrategyCatalog
         new("default", "Как в пресете (по умолчанию)"),
         new("tls_sferum", "Sferum (www.sferum.ru) — РФ белый SNI"),
         new("tls_onetrust", "Max.ru (max.ru) — РФ белый SNI"),
+        new("tls_yandex", "Яндекс (yandex.ru) — РФ белый SNI"),
+        new("tls_vk", "VK (vk.com) — РФ белый SNI"),
+        new("tls_ozon", "Ozon (ozon.ru) — РФ белый SNI"),
+        new("tls_rutube", "RuTube (rutube.ru) — РФ белый SNI"),
+        new("tls_5ka", "5ka.ru — РФ белый SNI"),
         new("tls_4pda", "4PDA (4pda.to)"),
-        new("tls_5ka", "5ka.ru"),
         new("tls_google", "Google (www.google.com)"),
         new("tls_steamstatic", "Steam Static (steamstatic.com)"),
         new("tls_steam_chat", "Steam Chat (steam-chat.com)"),
@@ -136,7 +140,7 @@ public sealed class StrategyCatalog
 
         var filter = NebulaPacketSession.BuildWinDivertFilter(
             settings,
-            needInboundForOrchestrator: adaptive || recipes.Any(r => r.PoisonMode == FakePoisonMode.AutoTtl || r.SplitTlsRecord),
+            needInboundForOrchestrator: adaptive || recipes.Any(r => PacketDesyncTransforms.UsesAutoTtl(r.PoisonMode) || r.SplitTlsRecord),
             requiresFullTcpStream: recipes.Any(r => r.SplitTlsRecord));
         var sessionConfig = new NativeEngineSessionConfig(
             DisplayName: strategy.Name,
@@ -241,6 +245,9 @@ public sealed class StrategyCatalog
                         "badsum" or "badchecksum" => r with { PoisonMode = FakePoisonMode.BadChecksum, RequiresTcpTimestamps = false },
                         "md5" or "md5sig" or "badmd5sig" => r with { PoisonMode = FakePoisonMode.BadMd5Sig, RequiresTcpTimestamps = false },
                         "hybrid" or "hybridttlmd5" => r with { PoisonMode = FakePoisonMode.HybridTtlMd5, RequiresTcpTimestamps = false },
+                        "badack" or "badackonly" or "ack" => r with { PoisonMode = FakePoisonMode.BadAckOnly, RequiresTcpTimestamps = false },
+                        "hybridts" or "hybridtsmd5" => r with { PoisonMode = FakePoisonMode.HybridTsMd5, RequiresTcpTimestamps = false },
+                        "hybridack" or "hybridackttl" or "hybridbadackautottl" => r with { PoisonMode = FakePoisonMode.HybridBadAckAutoTtl, RequiresTcpTimestamps = false },
                         _ => r
                     };
                     break;
@@ -254,6 +261,8 @@ public sealed class StrategyCatalog
                         "seqovl" or "seqoverlap" => r with { SplitMode = TcpSplitMode.SeqOverlap },
                         "hostfakesplit" or "hostfake" => r with { SplitMode = TcpSplitMode.HostFakeSplit },
                         "micro" or "microdisorder" => r with { SplitMode = TcpSplitMode.MicroDisorder },
+                        "fakedisorder" => r with { SplitMode = TcpSplitMode.FakeDisorder },
+                        "hostfakedisorder" => r with { SplitMode = TcpSplitMode.HostFakeDisorder },
                         _ => r
                     };
                     break;
@@ -311,29 +320,29 @@ public sealed class StrategyCatalog
 
         return
         [
-            // 1. Auto-Pilot Full
+            // 1. Auto-Pilot Full (16 Universal Zero-Overhead Recipes)
             new(new StrategyInfo
             {
                 Id = "nebula-smart-circular",
-                Name = "Nebula Auto-Pilot (Умный оркестратор)",
-                Description = "Самообучающееся zero-overhead кольцо из 9 нативных рецептов на C# (Sferum, Google, MD5Sig, Hybrid AutoTTL+MD5, MicroDisorder, Multi-SNI) + 100% скорость загрузок.",
+                Name = "Nebula Auto-Pilot (16 универсальных рецептов)",
+                Description = "Самообучающееся zero-overhead кольцо из 16 ортогональных рецептов (BadTS, MD5Sig, Hybrid TS+MD5, Exact-Seq BadAck, FakeDisorder, HostFakeDisorder, MicroDisorder, Multi-SNI 8×) + 100% скорость загрузок.",
                 Category = "Умные",
-                RawArguments = "adaptive=true recipes=alt11-sferum,google-disorder,md5sig-sferum,hybrid-ttl-md5-micro,multisni-autottl-split,hostfakesplit,youtube-zero4,badseq-no-ts,white-sni-max",
+                RawArguments = "adaptive=true recipes=universal-16",
                 IsRecommended = true, IsSmartOrchestrator = true, UsesTcpTimestamps = true, SortOrder = 1
             },
-            [r["alt11-sferum"], r["google-disorder"], r["md5sig-sferum"], r["hybrid-ttl-md5-micro"], r["multisni-autottl-split"], r["hostfakesplit"], r["youtube-zero4"], r["badseq-no-ts"], r["white-sni-max"]]),
+            OrchestratorBuilder.DefaultUniversalRecipeIds.Select(id => r[id]).ToList()),
 
-            // 2. Auto-Pilot Lite
+            // 2. Auto-Pilot Lite (6 Orthogonal Universal Champions)
             new(new StrategyInfo
             {
                 Id = "nebula-smart-lite",
-                Name = "Nebula Auto-Pilot Lite (Быстрый)",
-                Description = "Облегчённое адаптивное кольцо из 3 самых быстрых рецептов для минимальной задержки и нагрузки на CPU.",
+                Name = "Nebula Auto-Pilot Lite (6 быстрых универсальных)",
+                Description = "Компактное адаптивное кольцо из 6 ортогональных универсальных рецептов для мгновенного подбора за 1–2 сбоя.",
                 Category = "Умные",
-                RawArguments = "adaptive=true recipes=alt11-sferum,hostfakesplit,badseq-no-ts",
+                RawArguments = "adaptive=true recipes=compact-6",
                 IsRecommended = true, IsSmartOrchestrator = true, UsesTcpTimestamps = true, SortOrder = 2
             },
-            [r["alt11-sferum"], r["hostfakesplit"], r["badseq-no-ts"]]),
+            OrchestratorBuilder.CompactUniversalRecipeIds.Select(id => r[id]).ToList()),
 
             // 3. Nebula Universal V3
             new(new StrategyInfo
@@ -527,17 +536,53 @@ public sealed class StrategyCatalog
             },
             [r["hybrid-ttl-md5-micro"]]),
 
-            // 19. Reserve: Multi-SNI 4x White Rotation + Zero4 + AutoTTL
+            // 19. Reserve: Multi-SNI 8x White Rotation + Zero4 + AutoTTL
             new(new StrategyInfo
             {
                 Id = "nebula-reserve-multisni",
-                Name = "Резерв: Multi-SNI (4 РФ домена) + Zero4 + AutoTTL",
-                Description = "Запасной профиль на случай блокировки одного белого SNI: чередует sferum.ru, max.ru, 5ka.ru и google.com в одной пачке + Zero4 + AutoTTL + Disorder.",
+                Name = "Резерв: Multi-SNI (8 РФ доменов) + Zero4 + AutoTTL",
+                Description = "Запасной профиль на случай блокировки одного белого SNI: чередует 8 РФ доменов (sferum, max, 5ka, yandex, vk, ozon, rutube, google) в одной пачке + Zero4 + AutoTTL + Disorder.",
                 Category = "Резерв ТСПУ+",
                 RawArguments = "poison=autottl split=disorder multisni=1 zero4=true repeats=8",
                 IsRecommended = false, UsesTcpTimestamps = false, SortOrder = 19
             },
-            [r["multisni-autottl-split"]])
+            [r["multisni-autottl-split"]]),
+
+            // 20. Universal: Exact-Seq BadAck + 8x White SNI + Disorder
+            new(new StrategyInfo
+            {
+                Id = "nebula-universal-badack",
+                Name = "Nebula Universal BadAck (Точный Seq=S + 8× SNI)",
+                Description = "Универсальный профиль без зависимости от TTL и Timestamps: точный Seq=S (ТСПУ принимает фейк) + ACK вне окна (сервер тихо отбрасывает) + 8× РФ SNI + Disorder.",
+                Category = "Nebula",
+                RawArguments = "poison=badack split=disorder multisni=1 repeats=6",
+                IsRecommended = true, UsesTcpTimestamps = false, SortOrder = 20
+            },
+            [r["universal-badack-disorder"]]),
+
+            // 21. Universal: FakeDisorder (Tail -> Fake -> Head) + AutoTTL
+            new(new StrategyInfo
+            {
+                Id = "nebula-universal-fakedisorder",
+                Name = "Nebula Universal FakeDisorder (Tail→Fake→Head)",
+                Description = "Вставляет белый AutoTTL-фейк между обратным хвостом и головой ClientHello — обманывает буферизующий stateful ТСПУ с нулевым оверхедом на загрузки.",
+                Category = "Nebula",
+                RawArguments = "poison=autottl split=fakedisorder multisni=1 repeats=6",
+                IsRecommended = true, UsesTcpTimestamps = false, SortOrder = 21
+            },
+            [r["universal-fakedisorder-autottl"]]),
+
+            // 22. Universal: Hybrid TS+MD5Sig + 8x White SNI
+            new(new StrategyInfo
+            {
+                Id = "nebula-universal-hybrid-ts-md5",
+                Name = "Nebula Universal Hybrid (TS+MD5Sig + 8× SNI)",
+                Description = "Двойная защита BadTimestamp + TCP Option 19 MD5Sig с ротацией 8 белых SNI + обратный Disorder. Работает на любых маршрутах и провайдерах.",
+                Category = "Nebula",
+                RawArguments = "poison=hybridts split=disorder multisni=1 repeats=6",
+                IsRecommended = true, UsesTcpTimestamps = false, SortOrder = 22
+            },
+            [r["universal-hybrid-ts-md5"]])
         ];
     }
 }

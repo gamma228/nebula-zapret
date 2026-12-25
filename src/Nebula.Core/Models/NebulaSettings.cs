@@ -93,14 +93,21 @@ public sealed class OrchestratorSettings
     /// <summary>Включить подробный вывод (--debug=1) для живого монитора переключений оркестратора.</summary>
     public bool VerboseOrchestratorLog { get; set; } = true;
 
-    /// <summary>Упорядоченный список рецептов в кольце ротации circular (все с нулевым сдвигом Seq для 100% скорости загрузок).</summary>
+    /// <summary>Упорядоченный список рецептов в кольце ротации circular (все 16 по умолчанию с нулевым сдвигом Seq для 100% скорости загрузок).</summary>
     public List<string> EnabledRecipes { get; set; } =
     [
         "alt11-sferum",
-        "google-disorder",
         "md5sig-sferum",
+        "universal-hybrid-ts-md5",
+        "universal-badack-disorder",
+        "universal-fakedisorder-autottl",
         "hybrid-ttl-md5-micro",
+        "universal-hostfake-disorder",
+        "universal-badack-autottl",
+        "universal-md5-multisplit",
+        "google-disorder",
         "multisni-autottl-split",
+        "universal-pure-microdisorder",
         "hostfakesplit",
         "youtube-zero4",
         "badseq-no-ts",
@@ -217,7 +224,7 @@ public sealed class TelegramProxySettings
 /// <summary>Сохраняемые настройки приложения Nebula.</summary>
 public sealed class NebulaSettings
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
     public int ConfigSchemaVersion { get; set; } = CurrentSchemaVersion;
     public LaunchMode LaunchMode { get; set; } = LaunchMode.SmartOrchestrator;
     public string ActiveScenarioId { get; set; } = "universal";
@@ -337,19 +344,37 @@ public sealed class SettingsStore
             loaded.CustomStrategies ??= [];
             loaded.EnabledServicePacks ??= ["youtube", "discord", "cloudflare", "games", "social"];
 
-            // Одноразовая миграция старых конфигов v3.0-v3.3 -> v3.4 (zero-overhead kernel filter + без ложных RST)
+            // Одноразовая миграция старых конфигов v3.0-v3.4 -> v3.5 (zero-overhead kernel filter + 16 универсальных рецептов)
             if (loaded.ConfigSchemaVersion < NebulaSettings.CurrentSchemaVersion)
             {
-                loaded.Orchestrator.SendResetOnSilentDrop = false;
-                if (loaded.Orchestrator.RetransThreshold < 3)
-                    loaded.Orchestrator.RetransThreshold = 3;
-                loaded.Orchestrator.EnabledRecipes.RemoveAll(r =>
-                    r.Equals("tlsrec3-md5-disorder", StringComparison.OrdinalIgnoreCase));
-                foreach (var rec in new[] { "md5sig-sferum", "hybrid-ttl-md5-micro", "multisni-autottl-split" })
+                if (loaded.ConfigSchemaVersion < 4)
+                {
+                    loaded.Orchestrator.SendResetOnSilentDrop = false;
+                    if (loaded.Orchestrator.RetransThreshold < 3)
+                        loaded.Orchestrator.RetransThreshold = 3;
+                    loaded.Orchestrator.EnabledRecipes.RemoveAll(r =>
+                        r.Equals("tlsrec3-md5-disorder", StringComparison.OrdinalIgnoreCase));
+                }
+
+                // Добавляем новые универсальные zero-overhead рецепты v3.5 в кольцо без потери пользовательских
+                foreach (var rec in new[]
+                {
+                    "md5sig-sferum",
+                    "universal-hybrid-ts-md5",
+                    "universal-badack-disorder",
+                    "universal-fakedisorder-autottl",
+                    "hybrid-ttl-md5-micro",
+                    "universal-hostfake-disorder",
+                    "universal-badack-autottl",
+                    "universal-md5-multisplit",
+                    "multisni-autottl-split",
+                    "universal-pure-microdisorder"
+                })
                 {
                     if (!loaded.Orchestrator.EnabledRecipes.Contains(rec, StringComparer.OrdinalIgnoreCase))
                         loaded.Orchestrator.EnabledRecipes.Add(rec);
                 }
+
                 loaded.ConfigSchemaVersion = NebulaSettings.CurrentSchemaVersion;
             }
 

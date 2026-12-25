@@ -389,7 +389,7 @@ public sealed class NebulaPacketSession : IDisposable
         }
         else if (flow.ClientHelloDesynced && flow.ClientHelloRetransmits >= 1 && _adaptive.RecipeCount > 1)
         {
-            recipeIdx = (flow.AppliedRecipeIndex + 1) % _adaptive.RecipeCount;
+            recipeIdx = _adaptive.GetNextOrthogonalRecipeIndex(flow.AppliedRecipeIndex);
             recipe = _adaptive.GetRecipeByIndex(recipeIdx);
             flow.AppliedRecipeIndex = recipeIdx;
         }

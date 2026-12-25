@@ -33,10 +33,10 @@ public static class ScenarioProfiles
                 s.Tuning.QuicFakeBlob = "default";
                 s.Tuning.RepeatsProfile = RepeatsProfile.Normal;
                 s.Tuning.QuicMode = QuicBypassMode.UpgradeV2;
-                s.Orchestrator.FailsThreshold = 3;
+                s.Orchestrator.FailsThreshold = 2;
                 s.Orchestrator.WindowSeconds = 60;
                 s.Orchestrator.RetransThreshold = 3;
-                s.Orchestrator.SendResetOnSilentDrop = true;
+                s.Orchestrator.SendResetOnSilentDrop = false;
             }),
 
         new(

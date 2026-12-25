@@ -237,12 +237,12 @@ internal static class Program
             Assert(freshFlow.OutSeqDelta == 0 && !freshFlow.OutcomeRecorded, "ResetFlow must clear stale flow state on SYN");
         });
 
-        Run("StrategyCatalog loads all 16 native Nebula presets & compiles DSL overrides cleanly", () =>
+        Run("StrategyCatalog loads all 22 native Nebula presets & compiles DSL overrides cleanly", () =>
         {
             var paths = new NebulaPaths(repoRoot, engineRoot);
             var catalog = new StrategyCatalog(paths);
             var all = catalog.LoadAll();
-            Assert(all.Count == 19, $"Expected 19 native presets, got {all.Count}");
+            Assert(all.Count == 22, $"Expected 22 native presets, got {all.Count}");
 
             var settings = new NebulaSettings { GameFilterMode = GameFilterMode.All, YoutubeWsMode = YoutubeWsMode.WsDisorder };
             foreach (var preset in all)
@@ -256,6 +256,69 @@ internal static class Program
             Assert(custom.PoisonMode == FakePoisonMode.HybridTtlMd5 && custom.SplitMode == TcpSplitMode.MicroDisorder
                 && custom.FakeTlsSni == "max.ru" && custom.FakeTtl == 3 && custom.FakeRepeats == 8
                 && custom.SplitTlsRecord && custom.TlsRecordSplitCount == 3 && custom.RotateWhiteSni && custom.SendFakeZero4, "Custom DSL parse mismatch");
+
+            var customV35 = StrategyCatalog.ParseCustomRecipeDsl("custom-2", "TestV35", "poison=badack split=fakedisorder sni=yandex.ru");
+            Assert(customV35.PoisonMode == FakePoisonMode.BadAckOnly && customV35.SplitMode == TcpSplitMode.FakeDisorder && customV35.FakeTlsSni == "yandex.ru",
+                "v3.5 DSL parse mismatch");
+        });
+
+        Run("v3.5 universal recipes (BadAckOnly, HybridTsMd5, HybridBadAckAutoTtl, FakeDisorder, HostFakeDisorder & orthogonal rotation) work cleanly", () =>
+        {
+            Assert(OrchestratorBuilder.BuiltInRecipes.Count == 25, $"Expected 25 built-in recipes, got {OrchestratorBuilder.BuiltInRecipes.Count}");
+            var clientHello = SyntheticPackets.BuildFakeTlsClientHello("www.youtube.com", 520);
+            var rawPkt = BuildIpv4TcpPacketWithTimestamp(0xC0A8010Au, 0x8EFAB90Eu, 54321, 443, seq: 300000, ack: 400000, tsVal: 900000, payload: clientHello);
+            var parsed = PacketParser.Parse(rawPkt);
+            var l7 = PacketParser.InspectL7(L4Protocol.Tcp, rawPkt.AsSpan(parsed.PayloadOffset, parsed.PayloadLength));
+
+            // 1. BadAckOnly: exact Seq=S, out-of-window Ack=A-66000
+            var badAckRec = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "universal-badack-disorder").NativeRecipe;
+            var badAckOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, badAckRec);
+            var badAckFake = PacketParser.Parse(badAckOut[0]);
+            Assert(badAckFake.TcpSeq == 300000u && badAckFake.TcpAck == unchecked(400000u - 66000u),
+                $"BadAckOnly mismatch: seq={badAckFake.TcpSeq}, ack={badAckFake.TcpAck}");
+
+            // 2. HybridTsMd5: BOTH Option 19 MD5Sig (+20B) AND shifted TSval (900000 - 600000 = 300000)
+            var hybTsRec = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "universal-hybrid-ts-md5").NativeRecipe;
+            var hybTsOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, hybTsRec);
+            var hybTsFake = PacketParser.Parse(hybTsOut[0]);
+            uint hybTsVal = BinaryPrimitives.ReadUInt32BigEndian(hybTsOut[0].AsSpan(hybTsFake.TcpTimestampValOffset, 4));
+            Assert(hybTsFake.L4HeaderLength == parsed.L4HeaderLength + 20 && hybTsVal == 300000u,
+                $"HybridTsMd5 mismatch: hdr={hybTsFake.L4HeaderLength}, ts={hybTsVal}");
+
+            // 3. HybridBadAckAutoTtl: exact Seq=S + BadAck + AutoTTL
+            var hybAckTtlRec = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "universal-badack-autottl").NativeRecipe;
+            var hybAckTtlOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, hybAckTtlRec, observedServerTtl: 55);
+            var hybAckTtlFake = PacketParser.Parse(hybAckTtlOut[0]);
+            Assert(hybAckTtlFake.TcpSeq == 300000u && hybAckTtlFake.TcpAck == unchecked(400000u - 66000u)
+                && hybAckTtlFake.Ttl == PacketDesyncTransforms.ComputeAutoTtl(55),
+                "HybridBadAckAutoTtl mismatch");
+
+            // 4. FakeDisorder: emits real tail(s) BEFORE fakes, and real head (Seq=S) AFTER fakes!
+            var fdRec = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "universal-fakedisorder-autottl").NativeRecipe;
+            var fdOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, fdRec, observedServerTtl: 55);
+            var fdFirst = PacketParser.Parse(fdOut[0]);
+            var fdLast = PacketParser.Parse(fdOut[^1]);
+            Assert(fdFirst.TcpSeq > 300000u && fdLast.TcpSeq == 300000u && fdLast.PayloadLength == 1,
+                $"FakeDisorder order mismatch: firstSeq={fdFirst.TcpSeq}, lastSeq={fdLast.TcpSeq}, lastLen={fdLast.PayloadLength}");
+
+            // 5. HostFakeDisorder: reverse order (tail first, pre_sni last) with exact ClientHello coverage
+            var hfdRec = OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "universal-hostfake-disorder").NativeRecipe;
+            var hfdOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, hfdRec);
+            Assert(hfdOut.Count == 5, $"HostFakeDisorder expected 5 packets, got {hfdOut.Count}");
+            Assert(PacketParser.Parse(hfdOut[0]).TcpSeq > PacketParser.Parse(hfdOut[^1]).TcpSeq && PacketParser.Parse(hfdOut[^1]).TcpSeq == 300000u,
+                "HostFakeDisorder must emit tail first and pre-SNI head last");
+
+            // 6. Orthogonal rotation skips same PoisonMode in favor of a different PoisonMode
+            var twoBadTsThenMd5 = new[]
+            {
+                OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "alt11-sferum").NativeRecipe,
+                OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "google-disorder").NativeRecipe,
+                OrchestratorBuilder.BuiltInRecipes.First(r => r.Id == "md5sig-sferum").NativeRecipe
+            };
+            var orthCtrl = new NebulaAdaptiveController(twoBadTsThenMd5, new OrchestratorSettings { FailsThreshold = 1 }, adaptiveEnabled: true, _ => { });
+            orthCtrl.RecordFailure("discord.com", 0, "DPI RST");
+            var (_, nextIdx) = orthCtrl.SelectRecipe("discord.com");
+            Assert(nextIdx == 2, $"Orthogonal rotation should skip duplicate BadTimestamp (idx 1) and jump to MD5Sig (idx 2), got {nextIdx}");
         });
 
         Run("Reserve anti-TSPU+ engine (3x TLS Record Split, Hybrid AutoTTL+MD5Sig, MicroDisorder, Multi-SNI & HTTP hOsT) works cleanly", () =>
@@ -320,7 +383,7 @@ internal static class Program
             var settings = new NebulaSettings();
             var compiled = new OrchestratorBuilder(paths).Build(settings);
             Assert(compiled.SessionConfig.AdaptiveOrchestratorEnabled, "Orchestrator must be adaptive");
-            Assert(compiled.SessionConfig.Recipes.Count == 9, $"Expected 9 default recipes, got {compiled.SessionConfig.Recipes.Count}");
+            Assert(compiled.SessionConfig.Recipes.Count == 16, $"Expected 16 default recipes, got {compiled.SessionConfig.Recipes.Count}");
             Assert(compiled.SessionConfig.WinDivertFilter.Contains("inbound and tcp"), "Orchestrator filter must capture inbound TCP for RST/redirect detection");
             Assert(compiled.SessionConfig.WinDivertFilter.Contains("tcp.Payload[0] == 0x16"), "Default orchestrator must use zero-overhead kernel payload filter (bypassing 0x17 bulk downloads!)");
 
@@ -436,6 +499,16 @@ internal static class Program
                 store.Save(orig);
                 var loaded = store.Load();
                 Assert(loaded.Orchestrator.FailsThreshold == 4 && loaded.Tuning.TlsFakeBlob == "tls_4pda" && loaded.TelegramProxy.Port == 1445, "Settings roundtrip failed");
+
+                // Verify v4 -> v5 schema migration appends new v3.5 universal zero-offset recipes
+                var v4Path = Path.Combine(temp, "nebula-v4.json");
+                File.WriteAllText(v4Path, """{"configSchemaVersion":4,"orchestrator":{"enabledRecipes":["alt11-sferum","google-disorder"]}}""");
+                var migrated = new SettingsStore(v4Path).Load();
+                Assert(migrated.ConfigSchemaVersion == NebulaSettings.CurrentSchemaVersion
+                    && migrated.Orchestrator.EnabledRecipes.Contains("universal-badack-disorder")
+                    && migrated.Orchestrator.EnabledRecipes.Contains("universal-fakedisorder-autottl")
+                    && migrated.Orchestrator.EnabledRecipes.Contains("universal-hybrid-ts-md5"),
+                    "v4 -> v5 config migration failed");
             }
             finally { Directory.Delete(temp, recursive: true); }
         });

@@ -144,7 +144,7 @@ public partial class OrchestratorView : System.Windows.Controls.UserControl
                 RenderRecipeList();
             };
 
-            var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            var titleRow = new WrapPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
             titleRow.Children.Add(new TextBlock
             {
                 Text = isEnabled ? $"#{activeIndex}  {recipe.Name}" : recipe.Name,
@@ -166,6 +166,22 @@ public partial class OrchestratorView : System.Windows.Controls.UserControl
                     Foreground = (System.Windows.Media.Brush)FindResource("AccentBrush")
                 }
             });
+            if (recipe.NativeRecipe.SplitTlsRecord)
+            {
+                titleRow.Children.Add(new Border
+                {
+                    Background = (System.Windows.Media.Brush)FindResource("SurfaceBrush"),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(6, 0, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "Full-Stream",
+                        FontSize = 10,
+                        Foreground = (System.Windows.Media.Brush)FindResource("InkSecondaryBrush")
+                    }
+                });
+            }
 
             var textStack = new StackPanel();
             textStack.Children.Add(titleRow);
@@ -241,13 +257,26 @@ public partial class OrchestratorView : System.Windows.Controls.UserControl
     private void UpdateSummary()
     {
         var o = _controller.Settings.Orchestrator;
-        var rst = o.SendResetOnSilentDrop ? "быстрый RST вкл" : "RST выкл";
-        ProfileSummaryText.Text = $"Активно рецептов: {o.EnabledRecipes.Count} · Порог: {o.FailsThreshold} сб. / {o.WindowSeconds}с · Ретрансмиты: {o.RetransThreshold} · {rst}";
+        var rst = o.SendResetOnSilentDrop ? "быстрый RST вкл" : "бесшовный автоподбор";
+        ProfileSummaryText.Text = $"Активно рецептов: {o.EnabledRecipes.Count}/{OrchestratorBuilder.BuiltInRecipes.Count} · Порог: {o.FailsThreshold} сб. / {o.WindowSeconds}с · Ретрансмиты: {o.RetransThreshold} · {rst}";
     }
 
-    private void OnFastProfileClick(object sender, RoutedEventArgs e) => ApplySensitivity(2, 45, 2, true, "Профиль «Быстрая реакция» применён.");
-    private void OnBalancedProfileClick(object sender, RoutedEventArgs e) => ApplySensitivity(3, 60, 3, true, "Профиль «Сбалансированный» применён.");
-    private void OnGentleProfileClick(object sender, RoutedEventArgs e) => ApplySensitivity(5, 90, 4, false, "Профиль «Бережный» применён.");
+    private void OnRingCompactClick(object sender, RoutedEventArgs e) => ApplyRecipeRingPreset(OrchestratorBuilder.CompactUniversalRecipeIds, "Кольцо «Компактный (6 универсальных)» выбрано.");
+    private void OnRingUniversalClick(object sender, RoutedEventArgs e) => ApplyRecipeRingPreset(OrchestratorBuilder.DefaultUniversalRecipeIds, "Кольцо «Универсальный (16 zero-overhead)» выбрано.");
+    private void OnRingAllFastClick(object sender, RoutedEventArgs e) => ApplyRecipeRingPreset(OrchestratorBuilder.AllFastZeroOverheadRecipeIds, "Кольцо «Все быстрые (22 zero-overhead)» выбрано.");
+    private void OnRingAllFullClick(object sender, RoutedEventArgs e) => ApplyRecipeRingPreset(OrchestratorBuilder.BuiltInRecipes.Select(r => r.Id), "Кольцо «Полный арсенал (все 25 рецептов)» выбрано.");
+
+    private void ApplyRecipeRingPreset(IEnumerable<string> recipeIds, string toast)
+    {
+        _controller.Settings.Orchestrator.EnabledRecipes = recipeIds.ToList();
+        _controller.SaveSettings();
+        LoadFromSettings();
+        _controller.NotifyToast(toast);
+    }
+
+    private void OnFastProfileClick(object sender, RoutedEventArgs e) => ApplySensitivity(2, 45, 2, false, "Профиль «Быстрая реакция» применён.");
+    private void OnBalancedProfileClick(object sender, RoutedEventArgs e) => ApplySensitivity(2, 60, 3, false, "Профиль «Сбалансированный» применён.");
+    private void OnGentleProfileClick(object sender, RoutedEventArgs e) => ApplySensitivity(4, 90, 4, false, "Профиль «Бережный» применён.");
 
     private void ApplySensitivity(int fails, int window, int retrans, bool reset, string toast)
     {
