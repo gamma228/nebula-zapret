@@ -52,11 +52,19 @@ public static class GeoProxyUpstreamConnector
     }
 
     /// <summary>
-    /// Реально проверяет, что узел живой и открывает TLS 1.3 + HTTP ответ до www.tiktok.com:443,
-    /// возвращая точную задержку в мс.
+    /// Реально проверяет, что зарубежный узел живой и открывает TLS 1.3 + HTTP ответ до указанного целевого хоста
+    /// (например, gemini.google.com, chatgpt.com или www.tiktok.com), отсеивая 403/451/429 (забаненные/геоблок IP).
     /// </summary>
-    public static async Task<(bool Ok, int LatencyMs, string Reason)> ProbeTikTokAsync(
+    public static Task<(bool Ok, int LatencyMs, string Reason)> ProbeTikTokAsync(
         GeoProxyEndpoint proxy,
+        TimeSpan timeout,
+        CancellationToken ct) =>
+        ProbeHostTlsAsync(proxy, "www.tiktok.com", "/robots.txt", timeout, ct);
+
+    public static async Task<(bool Ok, int LatencyMs, string Reason)> ProbeHostTlsAsync(
+        GeoProxyEndpoint proxy,
+        string targetHost,
+        string path,
         TimeSpan timeout,
         CancellationToken ct)
     {
@@ -66,20 +74,20 @@ public static class GeoProxyUpstreamConnector
         var sw = Stopwatch.StartNew();
         try
         {
-            var (tcp, tunnel) = await ConnectThroughProxyAsync(proxy, "www.tiktok.com", 443, cts.Token).ConfigureAwait(false);
+            var (tcp, tunnel) = await ConnectThroughProxyAsync(proxy, targetHost, 443, cts.Token).ConfigureAwait(false);
             using (tcp)
             await using (tunnel)
             {
                 await using var tls = new SslStream(tunnel, leaveInnerStreamOpen: true);
                 await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
-                    TargetHost = "www.tiktok.com",
+                    TargetHost = targetHost,
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                 }, cts.Token).ConfigureAwait(false);
 
                 var reqBytes = Encoding.ASCII.GetBytes(
-                    "GET /robots.txt HTTP/1.1\r\n" +
-                    "Host: www.tiktok.com\r\n" +
+                    $"GET {path} HTTP/1.1\r\n" +
+                    $"Host: {targetHost}\r\n" +
                     "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n" +
                     "Accept: */*\r\n" +
                     "Connection: close\r\n\r\n");
@@ -91,7 +99,7 @@ public static class GeoProxyUpstreamConnector
                 int read = await tls.ReadAsync(respBuf, cts.Token).ConfigureAwait(false);
                 sw.Stop();
                 if (read < 12)
-                    return (false, (int)sw.ElapsedMilliseconds, "Пустой ответ от TikTok");
+                    return (false, (int)sw.ElapsedMilliseconds, $"Пустой ответ от {targetHost}");
 
                 var header = Encoding.ASCII.GetString(respBuf, 0, read);
                 if (!header.StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase))
@@ -100,12 +108,11 @@ public static class GeoProxyUpstreamConnector
                 int sp1 = header.IndexOf(' ');
                 if (sp1 > 0 && sp1 + 4 <= header.Length && int.TryParse(header.AsSpan(sp1 + 1, 3), out int code))
                 {
-                    // 200/301/302/304/404 от серверов TikTok доказывают рабочий сквозной TLS-туннель
-                    // (403/451/429 часто означают заблокированный IP-адрес прокси на стороне TikTok!)
+                    // 200..399 или 404 доказывают сквозной TLS-туннель без гео-бана (403/451/429 отбрасываем!)
                     if (code is >= 200 and < 400 or 404)
                         return (true, Math.Max(1, (int)sw.ElapsedMilliseconds), $"HTTP {code}");
 
-                    return (false, (int)sw.ElapsedMilliseconds, $"TikTok отклонил узел (HTTP {code})");
+                    return (false, (int)sw.ElapsedMilliseconds, $"{targetHost} отклонил узел (HTTP {code})");
                 }
 
                 return (false, (int)sw.ElapsedMilliseconds, "Не удалось прочитать статус HTTP");

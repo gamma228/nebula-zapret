@@ -291,7 +291,7 @@
                     <!-- Title + Live Status -->
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="TikTok / Гео-обход (Split-Tunnel)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="AI Unlocker и TikTok (Гео-обход)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
                             <Border x:Name="GeoStatusChip" Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal">
                                     <Ellipse x:Name="GeoStatusDot" Width="6" Height="6" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
@@ -300,7 +300,7 @@
                             </Border>
                         </StackPanel>
                         <TextBlock x:Name="GeoProxySubText"
-                                   Text="Новые видео и рекомендации TikTok прямо в вашем браузере — игры, Discord и YouTube остаются напрямую без VPN"
+                                   Text="Gemini, Antigravity, ChatGPT, Claude, Cursor, Copilot, Grok и TikTok — для браузеров и приложений (игры и Discord напрямую)"
                                    FontSize="12"
                                    Foreground="{DynamicResource InkSecondaryBrush}"
                                    Margin="0,3,0,0"

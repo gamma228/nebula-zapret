@@ -226,7 +226,7 @@ public sealed class TelegramProxySettings
 /// <summary>Сохраняемые настройки приложения Nebula.</summary>
 public sealed class NebulaSettings
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
     public int ConfigSchemaVersion { get; set; } = CurrentSchemaVersion;
     public LaunchMode LaunchMode { get; set; } = LaunchMode.SmartOrchestrator;
     public string ActiveScenarioId { get; set; } = "universal";
@@ -380,6 +380,17 @@ public sealed class SettingsStore
                 {
                     if (!loaded.Orchestrator.EnabledRecipes.Contains(rec, StringComparer.OrdinalIgnoreCase))
                         loaded.Orchestrator.EnabledRecipes.Add(rec);
+                }
+
+                // Миграция v3.6 -> v3.7: добавляем пакеты нейросетей в AI / Гео-обход по умолчанию
+                if (loaded.ConfigSchemaVersion < 6)
+                {
+                    loaded.GeoProxy.EnableDesktopAppSniRouter = true;
+                    foreach (var packId in GeoServicePacks.AllAiPackIds)
+                    {
+                        if (!loaded.GeoProxy.EnabledGeoPacks.Contains(packId, StringComparer.OrdinalIgnoreCase))
+                            loaded.GeoProxy.EnabledGeoPacks.Add(packId);
+                    }
                 }
 
                 loaded.ConfigSchemaVersion = NebulaSettings.CurrentSchemaVersion;

@@ -462,7 +462,8 @@ public partial class DashboardView : System.Windows.Controls.UserControl
                     ? $"{st.ActiveUpstream.Country} · {st.ActiveUpstream.LatencyMs} мс"
                     : $"Активен · :{st.LocalPort}";
                 GeoStatusChipText.Foreground = activeBrush;
-                GeoProxySubText.Text = $"Узел: {st.ActiveUpstream?.DisplayAddress ?? "—"} · Живых в пуле: {st.HealthyPoolCount} · Запросов: {st.TotalRequests} · {TgWsProxyService.FormatBytes(st.BytesTransferred)}";
+                var appsPart = st.SniRouterActive ? $"SNI :443 ({st.PinnedHostsCount} доменов) + PAC" : "PAC (браузеры)";
+                GeoProxySubText.Text = $"{appsPart} · Узел: {st.ActiveUpstream?.DisplayAddress ?? "—"} · Пул: {st.HealthyPoolCount} · {TgWsProxyService.FormatBytes(st.BytesTransferred)}";
                 break;
 
             case GeoProxyState.Searching:

@@ -24,7 +24,16 @@ public sealed class GeoProxyHunter
         new("US", UpstreamProxyScheme.Socks5, "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/US/data.txt")
     ];
 
-    public async Task<IReadOnlyList<GeoProxyEndpoint>> HuntLiveTikTokNodesAsync(
+    public Task<IReadOnlyList<GeoProxyEndpoint>> HuntLiveTikTokNodesAsync(
+        int desiredCount = 5,
+        int maxProbes = 180,
+        Action<string>? onProgress = null,
+        CancellationToken ct = default) =>
+        HuntLiveNodesAsync(probeAi: false, probeTikTok: true, desiredCount, maxProbes, onProgress, ct);
+
+    public async Task<IReadOnlyList<GeoProxyEndpoint>> HuntLiveNodesAsync(
+        bool probeAi,
+        bool probeTikTok,
         int desiredCount = 5,
         int maxProbes = 180,
         Action<string>? onProgress = null,
@@ -99,7 +108,9 @@ public sealed class GeoProxyHunter
         if (candidates.Count == 0)
             return [];
 
-        onProgress?.Invoke($"Проверяю {candidates.Count} зарубежных узлов напрямую до www.tiktok.com…");
+        string primaryHost = probeAi ? "gemini.google.com" : "www.tiktok.com";
+        string primaryLabel = probeAi ? "AI (Gemini)" : "TikTok";
+        onProgress?.Invoke($"Проверяю {candidates.Count} зарубежных узлов напрямую до {primaryHost}…");
 
         var winners = new ConcurrentBag<GeoProxyEndpoint>();
         using var earlyStopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -125,20 +136,31 @@ public sealed class GeoProxyHunter
                 if (earlyStopCts.IsCancellationRequested)
                     return;
 
-                var (ok, ms, _) = await GeoProxyUpstreamConnector.ProbeTikTokAsync(
+                var (ok, ms, _) = await GeoProxyUpstreamConnector.ProbeHostTlsAsync(
                     cand,
+                    primaryHost,
+                    "/robots.txt",
                     TimeSpan.FromMilliseconds(3200),
                     earlyStopCts.Token).ConfigureAwait(false);
 
                 int done = Interlocked.Increment(ref tested);
                 if (ok)
                 {
-                    winners.Add(cand with { LatencyMs = ms, IsAlive = true });
-                    onProgress?.Invoke($"Найдено живых узлов TikTok: {winners.Count}/{desiredCount} (лучший: {cand.Country} {ms} мс)…");
+                    string tag = probeAi ? "AI ✓" : "TikTok ✓";
+                    if (probeAi && probeTikTok && !earlyStopCts.IsCancellationRequested)
+                    {
+                        var (ttOk, _, _) = await GeoProxyUpstreamConnector.ProbeHostTlsAsync(
+                            cand, "www.tiktok.com", "/robots.txt", TimeSpan.FromMilliseconds(2200), earlyStopCts.Token).ConfigureAwait(false);
+                        if (ttOk)
+                            tag = "AI + TikTok ✓";
+                    }
+
+                    winners.Add(cand with { LatencyMs = ms, IsAlive = true, VerifiedTag = tag });
+                    onProgress?.Invoke($"Найдено живых узлов ({primaryLabel}): {winners.Count}/{desiredCount} (лучший: {cand.Country} {ms} мс)…");
                     if (winners.Count >= desiredCount)
                         earlyStopCts.Cancel();
                 }
-                else if (done % 20 == 0)
+                else if (done % 25 == 0)
                 {
                     onProgress?.Invoke($"Проверено {done}/{candidates.Count} узлов, найдено живых: {winners.Count}…");
                 }

@@ -82,6 +82,7 @@ public partial class GeoProxyView : System.Windows.Controls.UserControl
         foreach (var (id, cb) in _packToggles)
             cb.IsChecked = g.EnabledGeoPacks.Contains(id, StringComparer.OrdinalIgnoreCase);
 
+        DesktopSniToggle.IsChecked = g.EnableDesktopAppSniRouter;
         AutoPacToggle.IsChecked = g.AutoConfigureSystemPac;
         AutoHuntToggle.IsChecked = g.EnableAutoFreeProxyHunt;
         TurboCdnToggle.IsChecked = g.TikTokTurboDirectVideo;
@@ -95,6 +96,7 @@ public partial class GeoProxyView : System.Windows.Controls.UserControl
     {
         var g = _controller.Settings.GeoProxy;
         g.EnabledGeoPacks = _packToggles.Where(kv => kv.Value.IsChecked == true).Select(kv => kv.Key).ToList();
+        g.EnableDesktopAppSniRouter = DesktopSniToggle.IsChecked == true;
         g.AutoConfigureSystemPac = AutoPacToggle.IsChecked == true;
         g.EnableAutoFreeProxyHunt = AutoHuntToggle.IsChecked == true;
         g.TikTokTurboDirectVideo = TurboCdnToggle.IsChecked == true;
@@ -122,11 +124,11 @@ public partial class GeoProxyView : System.Windows.Controls.UserControl
             case GeoProxyState.Running:
                 StatusDot.Fill = activeBrush;
                 StatusCard.BorderBrush = activeBrush;
-                StatusTitleText.Text = "TikTok / Гео-обход активен";
+                StatusTitleText.Text = "AI Unlocker и Гео-обход активен";
                 StatusDetailText.Text = st.ActiveUpstream is not null
-                    ? $"Трафик выбранных сайтов идёт через {st.ActiveUpstream.DisplayLabel}. Игры, Discord и YouTube работают напрямую."
+                    ? $"Трафик выбранных нейросетей и сайтов идёт через {st.ActiveUpstream.DisplayLabel}. Игры, Discord, YouTube и банки работают напрямую."
                     : st.StatusText;
-                ToggleGeoBtn.Content = "Выключить TikTok-обход";
+                ToggleGeoBtn.Content = "Выключить AI / Гео-обход";
                 break;
 
             case GeoProxyState.Searching:
@@ -149,13 +151,14 @@ public partial class GeoProxyView : System.Windows.Controls.UserControl
                 StatusDot.Fill = mutedBrush;
                 StatusCard.BorderBrush = borderBrush;
                 StatusTitleText.Text = "Остановлен";
-                StatusDetailText.Text = "Нажмите «Включить TikTok-обход»: Nebula сама найдёт быстрый зарубежный узел, настроит точечный PAC для вашего браузера и откроет свежую ленту.";
-                ToggleGeoBtn.Content = "Включить TikTok-обход";
+                StatusDetailText.Text = "Нажмите «Включить AI / Гео-обход»: Nebula найдёт быстрый зарубежный узел, поднимет прозрачный SNI-роутер (127.0.0.2:443) для приложений/IDE и PAC для браузеров.";
+                ToggleGeoBtn.Content = "Включить AI / Гео-обход";
                 break;
         }
 
+        var sniLabel = st.SniRouterActive ? $"вкл ({st.PinnedHostsCount} доменов)" : "выкл";
         var pacLabel = st.PacActive ? $"вкл (:{st.LocalPort})" : "выкл";
-        MetricsText.Text = $"PAC: {pacLabel} · Живых узлов: {st.HealthyPoolCount} · Активных: {st.ActiveConnections} · Запросов: {st.TotalRequests} · Автосмен: {st.FailoversCount} · Трафик: {TgWsProxyService.FormatBytes(st.BytesTransferred)}";
+        MetricsText.Text = $"Приложения/IDE (SNI :443): {sniLabel} · Браузеры (PAC): {pacLabel} · Узлов: {st.HealthyPoolCount} · Запросов: {st.TotalRequests} · {TgWsProxyService.FormatBytes(st.BytesTransferred)}";
         RenderNodesPool(_controller.GeoProxy.GetPoolSnapshot());
     }
 
@@ -248,6 +251,20 @@ public partial class GeoProxyView : System.Windows.Controls.UserControl
             await _controller.RestartGeoProxyIfRunningAsync();
         else
             _controller.NotifyToast("Настройки TikTok / Гео-обхода сохранены.");
+    }
+
+    private void OnPresetAllClick(object sender, RoutedEventArgs e) => ApplyPackPreset(GeoServicePacks.AllAiAndTikTokPackIds, true, "Выбран набор: Все нейросети + TikTok.");
+    private void OnPresetAiOnlyClick(object sender, RoutedEventArgs e) => ApplyPackPreset(GeoServicePacks.AllAiPackIds, true, "Выбран набор: Только нейросети (AI Unlocker).");
+    private void OnPresetTikTokOnlyClick(object sender, RoutedEventArgs e) => ApplyPackPreset(["tiktok"], false, "Выбран набор: Только TikTok.");
+
+    private void ApplyPackPreset(IReadOnlyList<string> packIds, bool enableSniRouter, string toast)
+    {
+        var g = _controller.Settings.GeoProxy;
+        g.EnabledGeoPacks = [.. packIds];
+        g.EnableDesktopAppSniRouter = enableSniRouter;
+        _controller.SaveSettings();
+        SyncFromSettings();
+        _controller.NotifyToast(toast);
     }
 
     private void OnOpenTikTokClick(object sender, RoutedEventArgs e) => _controller.OpenTikTokInBrowser();

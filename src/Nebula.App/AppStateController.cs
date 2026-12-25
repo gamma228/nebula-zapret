@@ -67,6 +67,10 @@ public sealed class AppStateController : IDisposable
         Settings.IpSetMode = Lists.DetectIpSetMode();
         EnsureServicePacksInitialized();
 
+        // Если после аварийного выключения ПК в hosts остался старый блок AI Unlocker — аккуратно чистим его на старте
+        if (SystemToolsService.IsAdministrator() && AiHostsManager.HasManagedBlock())
+            AiHostsManager.ClearHostsEntries();
+
         // Сразу при запуске Nebula (если запущена от администратора) в фоне проверяем и чиним GeoDNS tr.rbxcdn.com
         if (Settings.AutoFixRobloxCdn && SystemToolsService.IsAdministrator())
             TriggerBackgroundRobloxCdnAutoFix();

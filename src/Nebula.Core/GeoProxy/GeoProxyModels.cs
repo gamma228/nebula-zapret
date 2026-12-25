@@ -19,7 +19,7 @@ public enum UpstreamProxyScheme
     Https
 }
 
-/// <summary>Описание одного зарубежного узла выхода для точечного гео-обхода.</summary>
+/// <summary>Описание одного зарубежного узла выхода для точечного обхода нейросетей и TikTok.</summary>
 public sealed record GeoProxyEndpoint(
     UpstreamProxyScheme Scheme,
     string Host,
@@ -29,13 +29,21 @@ public sealed record GeoProxyEndpoint(
     string Country = "EU",
     bool IsCustom = false,
     int LatencyMs = 0,
-    bool IsAlive = true)
+    bool IsAlive = true,
+    string? VerifiedTag = null)
 {
     public string DisplayAddress => $"{Scheme.ToString().ToLowerInvariant()}://{Host}:{Port}";
 
-    public string DisplayLabel => LatencyMs > 0
-        ? $"[{Country}] {Scheme.ToString().ToUpperInvariant()} {Host}:{Port} ({LatencyMs} мс)"
-        : $"[{Country}] {Scheme.ToString().ToUpperInvariant()} {Host}:{Port}";
+    public string DisplayLabel
+    {
+        get
+        {
+            var tag = string.IsNullOrWhiteSpace(VerifiedTag) ? "" : $" · {VerifiedTag}";
+            return LatencyMs > 0
+                ? $"[{Country}] {Scheme.ToString().ToUpperInvariant()} {Host}:{Port} ({LatencyMs} мс{tag})"
+                : $"[{Country}] {Scheme.ToString().ToUpperInvariant()} {Host}:{Port}{tag}";
+        }
+    }
 
     public string Key => $"{Scheme}:{Host}:{Port}";
 
@@ -68,7 +76,6 @@ public sealed record GeoProxyEndpoint(
             s = s[(schemeIdx + 3)..];
         }
 
-        // Убираем хвостовой путь или комментарий после пробела
         int slash = s.IndexOfAny(['/', ' ', '\t']);
         if (slash > 0)
             s = s[..slash];
@@ -108,68 +115,171 @@ public sealed record GeoProxyEndpoint(
     }
 }
 
-/// <summary>Набор доменов одного гео-заблокированного сервиса для Split-Tunnel PAC.</summary>
+/// <summary>Набор доменов одного гео-заблокированного сервиса для PAC (браузеры) и SNI-роутера (приложения/IDE).</summary>
 public sealed record GeoServicePack(
     string Id,
     string Name,
     string Description,
-    IReadOnlyList<string> Domains);
+    bool IsAiPack,
+    IReadOnlyList<string> Domains,
+    IReadOnlyList<string> ExactHostsEntries);
 
-/// <summary>Встроенные наборы доменов для точечного гео-обхода (игры, Discord и банки всегда идут DIRECT).</summary>
+/// <summary>
+/// Полный каталог наборов для AI Unlocker и гео-обхода (браузеры + десктопные приложения + IDE + CLI).
+/// Игры, Discord, YouTube, Gmail, Поиск Google и банки НИКОГДА не попадают в эти списки — всегда идут DIRECT.
+/// </summary>
 public static class GeoServicePacks
 {
+    public static IReadOnlyList<string> AllAiPackIds { get; } =
+    [
+        "ai_google", "ai_openai", "ai_anthropic", "ai_coding", "ai_other"
+    ];
+
+    public static IReadOnlyList<string> AllAiAndTikTokPackIds { get; } =
+    [
+        "ai_google", "ai_openai", "ai_anthropic", "ai_coding", "ai_other", "tiktok"
+    ];
+
     public static IReadOnlyList<string> TikTokCoreApiDomains { get; } =
     [
-        "tiktok.com",
-        "tiktokv.com",
-        "tiktokv.eu",
-        "tiktokv.us",
-        "tiktokw.eu",
-        "tiktokw.us",
-        "musical.ly",
-        "sgsnssdk.com",
-        "isnssdk.com",
-        "byteoversea.com",
-        "bytedance.com"
+        "tiktok.com", "tiktokv.com", "tiktokv.eu", "tiktokv.us", "tiktokw.eu", "tiktokw.us",
+        "musical.ly", "sgsnssdk.com", "isnssdk.com", "byteoversea.com", "bytedance.com"
     ];
 
     public static IReadOnlyList<string> TikTokMediaCdnDomains { get; } =
     [
-        "tiktokcdn.com",
-        "tiktokcdn-eu.com",
-        "tiktokcdn-us.com",
-        "tiktokcdn-in.com",
-        "ttwstatic.com",
-        "ttlivecdn.com",
-        "ibytedtos.com",
-        "ibyteimg.com",
-        "muscdn.com",
-        "bytefcdn-oversea.com",
-        "bytefcdn-ttpeu.com"
+        "tiktokcdn.com", "tiktokcdn-eu.com", "tiktokcdn-us.com", "tiktokcdn-in.com",
+        "ttwstatic.com", "ttlivecdn.com", "ibytedtos.com", "ibyteimg.com", "muscdn.com",
+        "bytefcdn-oversea.com", "bytefcdn-ttpeu.com"
     ];
 
     public static IReadOnlyList<GeoServicePack> All { get; } =
     [
         new(
+            "ai_google",
+            "Google Gemini, Antigravity, AI Studio & NotebookLM",
+            "Веб-сайт Gemini, приложение Gemini, Google Antigravity IDE, AI Studio, NotebookLM, Veo/Flow, Code Assist и API",
+            IsAiPack: true,
+            Domains:
+            [
+                "gemini.google.com", "aistudio.google.com", "makersuite.google.com", "notebooklm.google.com",
+                "labs.google", "labs.google.com", "jules.google.com", "deepmind.google", "codeassist.google.com",
+                "antigravity.google", "generativelanguage.googleapis.com",
+                "cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com", "autopush-cloudcode-pa.googleapis.com",
+                "antigravity-pa.googleapis.com", "daily-antigravity-pa.googleapis.com",
+                "aisandbox-pa.googleapis.com", "alkalimakersuite-pa.clients6.google.com",
+                "proactivebackend-pa.googleapis.com", "robinfrontend-pa.googleapis.com", "waa-pa.googleapis.com"
+            ],
+            ExactHostsEntries:
+            [
+                "gemini.google.com", "aistudio.google.com", "makersuite.google.com", "notebooklm.google.com",
+                "labs.google", "labs.google.com", "jules.google.com", "deepmind.google", "codeassist.google.com",
+                "antigravity.google", "www.antigravity.google", "generativelanguage.googleapis.com",
+                "cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com", "autopush-cloudcode-pa.googleapis.com",
+                "antigravity-pa.googleapis.com", "daily-antigravity-pa.googleapis.com",
+                "aisandbox-pa.googleapis.com", "alkalimakersuite-pa.clients6.google.com",
+                "proactivebackend-pa.googleapis.com", "robinfrontend-pa.googleapis.com", "waa-pa.googleapis.com"
+            ]),
+
+        new(
+            "ai_openai",
+            "ChatGPT, Sora, Codex & OpenAI (Сайт + Desktop App + API)",
+            "ChatGPT веб и приложение Windows, Sora, OpenAI Platform, авторизация и API",
+            IsAiPack: true,
+            Domains:
+            [
+                "chatgpt.com", "openai.com", "sora.com", "oaistatic.com", "oaiusercontent.com"
+            ],
+            ExactHostsEntries:
+            [
+                "chatgpt.com", "www.chatgpt.com", "ab.chatgpt.com", "ws.chatgpt.com", "sora.chatgpt.com",
+                "openai.com", "www.openai.com", "api.openai.com", "chat.openai.com", "platform.openai.com",
+                "auth.openai.com", "auth0.openai.com", "desktop.chat.openai.com", "ios.chat.openai.com", "android.chat.openai.com",
+                "sora.com", "www.sora.com", "cdn.oaistatic.com", "files.oaiusercontent.com", "oaiusercontent.com"
+            ]),
+
+        new(
+            "ai_anthropic",
+            "Claude, Claude Desktop & Claude Code CLI",
+            "Веб-версия claude.ai, десктопное приложение Claude Desktop, Claude Code CLI и Anthropic API",
+            IsAiPack: true,
+            Domains:
+            [
+                "claude.ai", "anthropic.com"
+            ],
+            ExactHostsEntries:
+            [
+                "claude.ai", "www.claude.ai", "anthropic.com", "www.anthropic.com",
+                "api.anthropic.com", "console.anthropic.com", "docs.anthropic.com", "statsig.anthropic.com"
+            ]),
+
+        new(
+            "ai_coding",
+            "Cursor, GitHub Copilot, Windsurf, JetBrains AI, v0 & Bolt",
+            "AI-редакторы и IDE: Cursor, Copilot (VS Code / JetBrains), Windsurf/Codeium, JetBrains AI, v0, Bolt, Lovable, Replit",
+            IsAiPack: true,
+            Domains:
+            [
+                "cursor.com", "cursor.sh", "cursorapi.com",
+                "githubcopilot.com", "copilot-proxy.githubusercontent.com", "copilot-telemetry.githubusercontent.com",
+                "copilot.microsoft.com", "sydney.bing.com",
+                "windsurf.com", "codeium.com", "jetbrains.ai",
+                "v0.dev", "v0.app", "bolt.new", "lovable.dev", "replit.com", "augmentcode.com"
+            ],
+            ExactHostsEntries:
+            [
+                "cursor.com", "www.cursor.com", "downloads.cursor.com",
+                "api2.cursor.sh", "api3.cursor.sh", "api4.cursor.sh", "repo42.cursor.sh", "marketplace.cursorapi.com",
+                "api.githubcopilot.com", "api.individual.githubcopilot.com", "api.business.githubcopilot.com",
+                "copilot-proxy.githubusercontent.com", "copilot-telemetry.githubusercontent.com",
+                "copilot.microsoft.com", "sydney.bing.com",
+                "windsurf.com", "www.windsurf.com", "codeium.com", "server.codeium.com", "api.codeium.com",
+                "api.jetbrains.ai", "v0.dev", "v0.app", "bolt.new", "lovable.dev", "replit.com", "augmentcode.com"
+            ]),
+
+        new(
+            "ai_other",
+            "Grok, Perplexity, Midjourney, Suno, ElevenLabs, Runway & др.",
+            "Grok/xAI, Perplexity, Midjourney, Suno, ElevenLabs, Runway, Kling, Luma, HeyGen, Poe, Character.AI, Mistral, Groq, OpenRouter, Canva, Notion",
+            IsAiPack: true,
+            Domains:
+            [
+                "grok.com", "x.ai", "perplexity.ai", "midjourney.com",
+                "suno.com", "suno.ai", "elevenlabs.io", "runwayml.com",
+                "klingai.com", "luma.ai", "lumalabs.ai", "hailuoai.video", "heygen.com",
+                "character.ai", "poe.com", "mistral.ai", "cohere.com",
+                "openrouter.ai", "together.ai", "groq.com", "replicate.com",
+                "civitai.com", "huggingface.co", "canva.com", "notion.so", "deepseek.com"
+            ],
+            ExactHostsEntries:
+            [
+                "grok.com", "www.grok.com", "x.ai", "api.x.ai",
+                "perplexity.ai", "www.perplexity.ai", "midjourney.com", "www.midjourney.com", "cdn.midjourney.com",
+                "suno.com", "www.suno.com", "suno.ai", "studio-api.prod.suno.com",
+                "elevenlabs.io", "www.elevenlabs.io", "api.elevenlabs.io",
+                "runwayml.com", "app.runwayml.com", "klingai.com", "luma.ai", "lumalabs.ai", "heygen.com",
+                "character.ai", "neo.character.ai", "poe.com",
+                "mistral.ai", "chat.mistral.ai", "api.mistral.ai", "cohere.com",
+                "openrouter.ai", "together.ai", "groq.com", "api.groq.com", "replicate.com",
+                "civitai.com", "huggingface.co", "canva.com", "www.canva.com", "notion.so", "www.notion.so",
+                "deepseek.com", "chat.deepseek.com"
+            ]),
+
+        new(
             "tiktok",
             "TikTok (Новые видео и рекомендации)",
             "Основной сайт, лента рекомендаций FYP, авторизация, лайки, комментарии и видео CDN",
-            [.. TikTokCoreApiDomains, .. TikTokMediaCdnDomains]),
-        new(
-            "openai",
-            "ChatGPT / OpenAI / Claude",
-            "Доступ к ChatGPT, Claude и API нейросетей с гео-ограничением для РФ",
-            ["chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "auth0.openai.com", "claude.ai", "anthropic.com"]),
+            IsAiPack: false,
+            Domains: [.. TikTokCoreApiDomains, .. TikTokMediaCdnDomains],
+            ExactHostsEntries: ["tiktok.com", "www.tiktok.com", "m.tiktok.com", "webcast.tiktok.com"]),
+
         new(
             "spotify",
-            "Spotify",
-            "Веб-плеер, авторизация и рекомендации Spotify без VPN на весь ПК",
-            ["spotify.com", "scdn.co", "spotifycdn.com", "spclient.wg.spotify.com"]),
-        new(
-            "ai_other",
-            "Gemini / Copilot / Canva",
-            "Google Gemini, Microsoft Copilot, Canva и другие сервисы с проверкой региона",
-            ["gemini.google.com", "aistudio.google.com", "copilot.microsoft.com", "canva.com", "grok.com", "x.ai"])
+            "Spotify (Веб + Desktop App)",
+            "Веб-плеер, десктопное приложение, авторизация и рекомендации Spotify без VPN на весь ПК",
+            IsAiPack: false,
+            Domains: ["spotify.com", "scdn.co", "spotifycdn.com"],
+            ExactHostsEntries: ["spotify.com", "www.spotify.com", "open.spotify.com", "accounts.spotify.com", "api.spotify.com", "spclient.wg.spotify.com"])
     ];
 
     public static IReadOnlyList<string> ResolveActiveDomains(GeoProxySettings settings)
@@ -193,45 +303,91 @@ public static class GeoServicePacks
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(settings.CustomDomains))
-        {
-            foreach (var raw in settings.CustomDomains.Split(['\r', '\n', ',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
-            {
-                var clean = raw.Trim().ToLowerInvariant();
-                if (clean.StartsWith("http://", StringComparison.Ordinal)) clean = clean[7..];
-                if (clean.StartsWith("https://", StringComparison.Ordinal)) clean = clean[8..];
-                int slash = clean.IndexOf('/');
-                if (slash > 0) clean = clean[..slash];
-                clean = clean.TrimStart('.', '*');
-                if (clean.Contains('.') && !clean.Any(char.IsWhiteSpace))
-                    set.Add(clean);
-            }
-        }
+        foreach (var custom in ParseCustomDomains(settings.CustomDomains))
+            set.Add(custom);
 
         return set.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    /// <summary>Возвращает точные хосты для записи в # BEGIN NEBULA AI UNLOCKER (127.0.0.2 -> SNI-роутер для десктопных приложений и IDE).</summary>
+    public static IReadOnlyList<string> ResolveExactHostsEntries(GeoProxySettings settings)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var pack in All)
+        {
+            if (!settings.EnabledGeoPacks.Contains(pack.Id, StringComparer.OrdinalIgnoreCase))
+                continue;
+
+            foreach (var h in pack.ExactHostsEntries)
+                set.Add(h);
+        }
+
+        foreach (var custom in ParseCustomDomains(settings.CustomDomains))
+            set.Add(custom);
+
+        return set.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static bool HasAnyAiPackEnabled(GeoProxySettings settings) =>
+        All.Any(p => p.IsAiPack && settings.EnabledGeoPacks.Contains(p.Id, StringComparer.OrdinalIgnoreCase));
+
+    public static bool HasTikTokEnabled(GeoProxySettings settings) =>
+        settings.EnabledGeoPacks.Contains("tiktok", StringComparer.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> ParseCustomDomains(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+            yield break;
+
+        foreach (var raw in rawText.Split(['\r', '\n', ',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var clean = raw.Trim().ToLowerInvariant();
+            if (clean.StartsWith("http://", StringComparison.Ordinal)) clean = clean[7..];
+            if (clean.StartsWith("https://", StringComparison.Ordinal)) clean = clean[8..];
+            int slash = clean.IndexOf('/');
+            if (slash > 0) clean = clean[..slash];
+            clean = clean.TrimStart('.', '*');
+            if (clean.Contains('.') && !clean.Any(char.IsWhiteSpace))
+                yield return clean;
+        }
+    }
 }
 
-/// <summary>Сохраняемые настройки точечного гео-обхода TikTok / Split-Tunnel Proxy.</summary>
+/// <summary>Сохраняемые настройки AI Unlocker и TikTok / Гео-обхода (Split-Tunnel PAC + SNI Router).</summary>
 public sealed class GeoProxySettings
 {
     /// <summary>Локальный порт Split-Tunnel HTTP/PAC прокси (по умолчанию 10808).</summary>
     public int LocalPort { get; set; } = 10808;
 
-    /// <summary>Автоматически прописывать системный PAC (AutoConfigURL) в Windows — работает прямо в вашем браузере!</summary>
+    /// <summary>Автоматически прописывать системный PAC (AutoConfigURL) в Windows — работает в браузерах (включая DoH).</summary>
     public bool AutoConfigureSystemPac { get; set; } = true;
 
-    /// <summary>Включить встроенный авто-поиск живых зарубежных узлов (DE/NL/FR/GB/PL/US) с проверкой TikTok.</summary>
+    /// <summary>
+    /// Прозрачный SNI-роутер (127.0.0.2:443 + hosts без MITM) — ловит десктопные приложения, IDE и CLI
+    /// (Antigravity, Gemini App, ChatGPT Desktop, Claude Desktop, Cursor, Copilot, Python/Node SDK).
+    /// </summary>
+    public bool EnableDesktopAppSniRouter { get; set; } = true;
+
+    /// <summary>Включить встроенный авто-поиск живых зарубежных узлов (DE/NL/PL/FR/GB/US).</summary>
     public bool EnableAutoFreeProxyHunt { get; set; } = true;
 
-    /// <summary>Турбо-CDN: через прокси идут только страницы/API TikTok, а тяжёлое видео CDN идёт напрямую (макс. скорость).</summary>
+    /// <summary>Турбо-CDN: через прокси идут только страницы/API TikTok, а тяжёлое видео CDN идёт напрямую.</summary>
     public bool TikTokTurboDirectVideo { get; set; } = false;
 
-    /// <summary>Автоматически запускать гео-обход при открытии Nebula.</summary>
+    /// <summary>Автоматически запускать AI / Гео-обход при открытии Nebula.</summary>
     public bool AutoStartWithApp { get; set; } = false;
 
-    /// <summary>Включённые наборы гео-обхода (по умолчанию только TikTok).</summary>
-    public List<string> EnabledGeoPacks { get; set; } = ["tiktok"];
+    /// <summary>Включённые наборы (по умолчанию: все 5 пакетов нейросетей + TikTok).</summary>
+    public List<string> EnabledGeoPacks { get; set; } =
+    [
+        "ai_google",
+        "ai_openai",
+        "ai_anthropic",
+        "ai_coding",
+        "ai_other",
+        "tiktok"
+    ];
 
     /// <summary>Дополнительные пользовательские домены для гео-обхода (по одному на строку).</summary>
     public string CustomDomains { get; set; } = string.Empty;
@@ -243,7 +399,13 @@ public sealed class GeoProxySettings
     {
         if (LocalPort < 1024 || LocalPort > 65535)
             LocalPort = 10808;
-        EnabledGeoPacks ??= ["tiktok"];
+        EnabledGeoPacks ??= [.. GeoServicePacks.AllAiAndTikTokPackIds];
+        // Миграция старого ID "openai" из v3.6.0 -> "ai_openai"
+        for (int i = 0; i < EnabledGeoPacks.Count; i++)
+        {
+            if (EnabledGeoPacks[i].Equals("openai", StringComparison.OrdinalIgnoreCase))
+                EnabledGeoPacks[i] = "ai_openai";
+        }
         CustomDomains ??= string.Empty;
         CustomUpstreams ??= string.Empty;
     }
@@ -252,6 +414,7 @@ public sealed class GeoProxySettings
     {
         LocalPort = LocalPort,
         AutoConfigureSystemPac = AutoConfigureSystemPac,
+        EnableDesktopAppSniRouter = EnableDesktopAppSniRouter,
         EnableAutoFreeProxyHunt = EnableAutoFreeProxyHunt,
         TikTokTurboDirectVideo = TikTokTurboDirectVideo,
         AutoStartWithApp = AutoStartWithApp,
@@ -261,12 +424,14 @@ public sealed class GeoProxySettings
     };
 }
 
-/// <summary>Живой снимок состояния TikTok / Гео-обхода.</summary>
+/// <summary>Живой снимок состояния AI Unlocker и TikTok / Гео-обхода.</summary>
 public sealed record GeoProxyStatus(
     GeoProxyState State,
     string StatusText,
     int LocalPort,
     bool PacActive,
+    bool SniRouterActive,
+    int PinnedHostsCount,
     GeoProxyEndpoint? ActiveUpstream,
     int HealthyPoolCount,
     int ActiveConnections,

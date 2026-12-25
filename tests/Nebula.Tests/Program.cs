@@ -592,7 +592,7 @@ internal static class Program
 
             // Verify CHANGELOG.md exists and contains current release notes
             var changelog = File.ReadAllText(Path.Combine(repoRoot, "CHANGELOG.md"));
-            Assert(changelog.Contains("## v3.6.0") && changelog.Contains("## v3.5.1") && changelog.Contains("## v3.5.0") && changelog.Contains("## v3.4.0"), "CHANGELOG.md missing expected version sections");
+            Assert(changelog.Contains("## v3.7.0") && changelog.Contains("## v3.6.0") && changelog.Contains("## v3.5.1") && changelog.Contains("## v3.5.0") && changelog.Contains("## v3.4.0"), "CHANGELOG.md missing expected version sections");
         });
 
         Run("GeoProxy (TikTok Split-Tunnel): endpoint parser, PAC rules, SOCKS5 remote-DNS tunnel & local CONNECT proxy work end-to-end", () =>
@@ -605,10 +605,19 @@ internal static class Program
                 "HTTP endpoint parse failed");
             Assert(!GeoProxyEndpoint.TryParse("# comment line", out _), "Comment must not parse as endpoint");
 
-            var fullSet = new GeoProxySettings { EnabledGeoPacks = ["tiktok", "openai"], TikTokTurboDirectVideo = false, CustomDomains = "https://example.org/app" };
+            var fullSet = new GeoProxySettings { EnabledGeoPacks = ["tiktok", "ai_openai", "ai_google", "ai_anthropic", "ai_coding", "ai_other"], TikTokTurboDirectVideo = false, CustomDomains = "https://example.org/app" };
             var fullDomains = GeoServicePacks.ResolveActiveDomains(fullSet);
-            Assert(fullDomains.Contains("tiktok.com") && fullDomains.Contains("tiktokcdn.com") && fullDomains.Contains("chatgpt.com") && fullDomains.Contains("example.org"),
-                "Full geo domain resolution mismatch");
+            Assert(fullDomains.Contains("tiktok.com") && fullDomains.Contains("tiktokcdn.com")
+                && fullDomains.Contains("chatgpt.com") && fullDomains.Contains("gemini.google.com")
+                && fullDomains.Contains("daily-cloudcode-pa.googleapis.com") && fullDomains.Contains("claude.ai")
+                && fullDomains.Contains("cursor.sh") && fullDomains.Contains("grok.com") && fullDomains.Contains("example.org"),
+                "Full AI + TikTok geo domain resolution mismatch");
+
+            var exactHosts = GeoServicePacks.ResolveExactHostsEntries(fullSet);
+            Assert(exactHosts.Contains("generativelanguage.googleapis.com") && exactHosts.Contains("antigravity-pa.googleapis.com")
+                && exactHosts.Contains("api.openai.com") && exactHosts.Contains("api.anthropic.com")
+                && exactHosts.Contains("api2.cursor.sh") && !exactHosts.Contains("youtube.com") && !exactHosts.Contains("google.com"),
+                "Exact hosts entries must cover AI apps/IDEs without touching Google/YouTube");
 
             var turboSet = new GeoProxySettings { EnabledGeoPacks = ["tiktok"], TikTokTurboDirectVideo = true };
             var turboDomains = GeoServicePacks.ResolveActiveDomains(turboSet);
@@ -692,6 +701,7 @@ internal static class Program
             {
                 LocalPort = geoPort,
                 AutoConfigureSystemPac = false,
+                EnableDesktopAppSniRouter = false,
                 EnableAutoFreeProxyHunt = false,
                 EnabledGeoPacks = ["tiktok"],
                 CustomUpstreams = $"socks5://127.0.0.1:{socksPort}"
@@ -727,6 +737,76 @@ internal static class Program
 
             Assert(socksRequestedDomain == "www.tiktok.com", $"Expected remote SOCKS5 DNS for www.tiktok.com, got {socksRequestedDomain}");
             geoSvc.StopAsync().GetAwaiter().GetResult();
+        });
+
+        Run("AI Unlocker: AiHostsManager isolates block & LocalSniProxyServer routes zero-MITM TLS ClientHello by SNI", () =>
+        {
+            var temp = CreateTempDir();
+            try
+            {
+                var fakeHosts = Path.Combine(temp, "hosts");
+                File.WriteAllText(fakeHosts, "127.0.0.1 localhost\r\n# BEGIN NEBULA HOSTS PINS\r\n2.16.153.47 tr.rbxcdn.com\r\n# END NEBULA HOSTS PINS\r\n");
+
+                Assert(AiHostsManager.ApplyHostsEntries(["gemini.google.com", "daily-cloudcode-pa.googleapis.com", "api.openai.com"], fakeHosts).Ok, "AiHostsManager apply failed");
+                var written = File.ReadAllText(fakeHosts);
+                Assert(written.Contains("127.0.0.2 gemini.google.com") && written.Contains("127.0.0.2 daily-cloudcode-pa.googleapis.com")
+                    && written.Contains("2.16.153.47 tr.rbxcdn.com") && written.Contains("127.0.0.1 localhost"),
+                    "AiHostsManager must preserve user & Roblox hosts entries");
+
+                Assert(AiHostsManager.ClearHostsEntries(fakeHosts).Ok, "AiHostsManager clear failed");
+                var cleared = File.ReadAllText(fakeHosts);
+                Assert(!cleared.Contains(AiHostsManager.BeginMarker) && cleared.Contains("2.16.153.47 tr.rbxcdn.com") && cleared.Contains("127.0.0.1 localhost"),
+                    "AiHostsManager clear corrupted unrelated hosts entries");
+            }
+            finally { Directory.Delete(temp, recursive: true); }
+
+            // End-to-end zero-MITM TLS SNI passthrough test on LocalSniProxyServer!
+            int sniPort = FindFreeTcpPort();
+            int upstreamEchoPort = FindFreeTcpPort();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            byte[]? receivedAtUpstream = null;
+            using var upstreamListener = new TcpListener(System.Net.IPAddress.Loopback, upstreamEchoPort);
+            upstreamListener.Start();
+            _ = Task.Run(async () =>
+            {
+                using var c = await upstreamListener.AcceptTcpClientAsync(cts.Token);
+                await using var st = c.GetStream();
+                var buf = new byte[2048];
+                int n = await st.ReadAsync(buf, cts.Token);
+                receivedAtUpstream = buf[..n];
+                await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("TLS-PASSTHROUGH-OK"), cts.Token);
+            });
+
+            string? extractedSni = null;
+            using var sniServer = new LocalSniProxyServer(
+                System.Net.IPAddress.Loopback,
+                httpsPort: sniPort,
+                httpPort: 0,
+                async (host, port, token) =>
+                {
+                    extractedSni = host;
+                    var t = new TcpClient { NoDelay = true };
+                    await t.ConnectAsync("127.0.0.1", upstreamEchoPort, token);
+                    return (t, t.GetStream());
+                });
+            Assert(sniServer.Start().Ok, "LocalSniProxyServer start failed");
+
+            var clientHello = SyntheticPackets.BuildFakeTlsClientHello("generativelanguage.googleapis.com", 520);
+            using (var appClient = new TcpClient())
+            {
+                appClient.Connect("127.0.0.1", sniPort);
+                using var st = appClient.GetStream();
+                st.Write(clientHello);
+                var resp = new byte[32];
+                int n = st.Read(resp, 0, resp.Length);
+                Assert(System.Text.Encoding.ASCII.GetString(resp, 0, n) == "TLS-PASSTHROUGH-OK", "SNI router response mismatch");
+            }
+
+            Assert(extractedSni == "generativelanguage.googleapis.com", $"Expected SNI generativelanguage.googleapis.com, got {extractedSni}");
+            Assert(receivedAtUpstream is not null && receivedAtUpstream.AsSpan().SequenceEqual(clientHello),
+                "LocalSniProxyServer must forward ClientHello byte-for-byte without MITM alteration!");
+            sniServer.Stop();
         });
 
         Run("UpdateService 4-stream parallel HTTP Range downloader produces exact byte-for-byte file & reports live progress", () =>

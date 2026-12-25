@@ -24,6 +24,8 @@ public sealed class GeoProxyService : IDisposable
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private TcpListener? _listener;
+    private LocalSniProxyServer? _sniServer;
+    private int _pinnedHostsCount;
     private CancellationTokenSource? _runCts;
     private Task? _acceptLoop;
     private GeoProxySettings _activeSettings = new();
@@ -38,7 +40,7 @@ public sealed class GeoProxyService : IDisposable
     private long _failoversCount;
     private long _bytesTransferred;
 
-    private GeoProxyStatus _status = new(GeoProxyState.Stopped, "Остановлен", 10808, false, null, 0, 0, 0, 0, 0);
+    private GeoProxyStatus _status = new(GeoProxyState.Stopped, "Остановлен", 10808, false, false, 0, null, 0, 0, 0, 0, 0);
 
     public GeoProxyStatus CurrentStatus => _status;
     public event Action<GeoProxyStatus>? StatusChanged;
@@ -71,19 +73,25 @@ public sealed class GeoProxyService : IDisposable
 
             var customNodes = ParseCustomUpstreams(_activeSettings.CustomUpstreams);
             var initialPool = new List<GeoProxyEndpoint>();
+            bool probeAi = GeoServicePacks.HasAnyAiPackEnabled(_activeSettings);
+            bool probeTikTok = GeoServicePacks.HasTikTokEnabled(_activeSettings);
 
-            UpdateStatus(GeoProxyState.Searching, "Ищу быстрый зарубежный узел для TikTok…");
+            UpdateStatus(GeoProxyState.Searching, probeAi
+                ? "Ищу быстрый зарубежный узел для нейросетей и TikTok…"
+                : "Ищу быстрый зарубежный узел для TikTok…");
 
             if (customNodes.Count > 0)
             {
-                Log(LogLevel.Info, $"Проверяю {customNodes.Count} пользовательских прокси до www.tiktok.com…");
-                var probedCustom = await ProbeCustomNodesAsync(customNodes, ct).ConfigureAwait(false);
+                Log(LogLevel.Info, $"Проверяю {customNodes.Count} пользовательских прокси…");
+                var probedCustom = await ProbeCustomNodesAsync(customNodes, probeAi, ct).ConfigureAwait(false);
                 initialPool.AddRange(probedCustom);
             }
 
             if (initialPool.Count == 0 && _activeSettings.EnableAutoFreeProxyHunt)
             {
-                var hunted = await _hunter.HuntLiveTikTokNodesAsync(
+                var hunted = await _hunter.HuntLiveNodesAsync(
+                    probeAi: probeAi,
+                    probeTikTok: probeTikTok,
                     desiredCount: 5,
                     maxProbes: 180,
                     msg => UpdateStatus(GeoProxyState.Searching, msg),
@@ -91,14 +99,13 @@ public sealed class GeoProxyService : IDisposable
                 initialPool.AddRange(hunted);
             }
 
-            // Если пользователь указал свой прокси, но пробник не ответил — всё равно разрешаем запуск (вдруг прокси локальный или закрыт на /robots.txt)
             if (initialPool.Count == 0 && customNodes.Count > 0)
                 initialPool.AddRange(customNodes);
 
             if (initialPool.Count == 0)
             {
                 UpdateStatus(GeoProxyState.Faulted, "Не найдено живых зарубежных узлов.", lastError: "Попробуйте повторить поиск или укажите свой SOCKS5/HTTP прокси.");
-                return (false, "Не удалось найти живой зарубежный узел для TikTok. Повторите попытку или вставьте свой SOCKS5/HTTP прокси.");
+                return (false, "Не удалось найти живой зарубежный узел. Повторите попытку или вставьте свой SOCKS5/HTTP прокси.");
             }
 
             lock (_poolLock)
@@ -117,11 +124,51 @@ public sealed class GeoProxyService : IDisposable
                 Log(pacOk ? LogLevel.Info : LogLevel.Warning, pacMsg);
             }
 
+            // Прозрачный Layer-4 TLS SNI-роутер (127.0.0.2:443 + hosts без MITM) для десктопных приложений, IDE и CLI!
+            if (_activeSettings.EnableDesktopAppSniRouter)
+            {
+                var hostsEntries = GeoServicePacks.ResolveExactHostsEntries(_activeSettings);
+                if (hostsEntries.Count > 0)
+                {
+                    var sniSrv = new LocalSniProxyServer(
+                        IPAddress.Parse(AiHostsManager.LoopbackBindIp),
+                        httpsPort: 443,
+                        httpPort: 80,
+                        ConnectUpstreamForSniAsync,
+                        bytes => Interlocked.Add(ref _bytesTransferred, bytes),
+                        () => { Interlocked.Increment(ref _activeConnections); Interlocked.Increment(ref _totalRequests); },
+                        () => { Interlocked.Decrement(ref _activeConnections); if (_status.State == GeoProxyState.Running) PublishMetricsSnapshot(); });
+
+                    var (sniOk, sniMsg) = sniSrv.Start();
+                    if (sniOk)
+                    {
+                        var (hostsOk, hostsMsg) = AiHostsManager.ApplyHostsEntries(hostsEntries);
+                        if (hostsOk)
+                        {
+                            _sniServer = sniSrv;
+                            _pinnedHostsCount = hostsEntries.Count;
+                            Log(LogLevel.Info, $"{sniMsg} {hostsMsg}");
+                        }
+                        else
+                        {
+                            sniSrv.Dispose();
+                            Log(LogLevel.Warning, hostsMsg);
+                        }
+                    }
+                    else
+                    {
+                        sniSrv.Dispose();
+                        Log(LogLevel.Warning, $"{sniMsg} (браузерный PAC продолжает работать).");
+                    }
+                }
+            }
+
             _runCts = new CancellationTokenSource();
             _acceptLoop = Task.Run(() => AcceptLoopAsync(_listener, _runCts.Token));
 
             var active = GetActiveUpstream();
-            var startMsg = $"TikTok / Гео-обход запущен через {active?.DisplayLabel ?? "узел"} (пул: {initialPool.Count} узлов).";
+            var modeHint = _sniServer is not null ? $" · Приложения/IDE ({_pinnedHostsCount} доменов) + Браузеры" : " · Браузеры (PAC)";
+            var startMsg = $"AI / Гео-обход запущен через {active?.DisplayLabel ?? "узел"}{modeHint}.";
             Log(LogLevel.Info, startMsg);
             UpdateStatus(GeoProxyState.Running, $"Активен · {active?.DisplayLabel}");
             return (true, startMsg);
@@ -168,16 +215,18 @@ public sealed class GeoProxyService : IDisposable
     {
         var customNodes = ParseCustomUpstreams(settings.CustomUpstreams);
         var found = new List<GeoProxyEndpoint>();
+        bool probeAi = GeoServicePacks.HasAnyAiPackEnabled(settings);
+        bool probeTikTok = GeoServicePacks.HasTikTokEnabled(settings);
 
         if (customNodes.Count > 0)
         {
             onProgress?.Invoke($"Проверяю {customNodes.Count} своих прокси…");
-            found.AddRange(await ProbeCustomNodesAsync(customNodes, ct).ConfigureAwait(false));
+            found.AddRange(await ProbeCustomNodesAsync(customNodes, probeAi, ct).ConfigureAwait(false));
         }
 
         if (settings.EnableAutoFreeProxyHunt || found.Count == 0)
         {
-            var hunted = await _hunter.HuntLiveTikTokNodesAsync(6, 180, onProgress, ct).ConfigureAwait(false);
+            var hunted = await _hunter.HuntLiveNodesAsync(probeAi, probeTikTok, 6, 180, onProgress, ct).ConfigureAwait(false);
             found.AddRange(hunted);
         }
 
@@ -217,6 +266,18 @@ public sealed class GeoProxyService : IDisposable
     private async Task StopInternalAsync()
     {
         _pacManager.RestorePac();
+
+        var sni = Interlocked.Exchange(ref _sniServer, null);
+        if (sni is not null)
+        {
+            try { sni.Dispose(); } catch { }
+        }
+
+        if (_pinnedHostsCount > 0 || AiHostsManager.HasManagedBlock())
+        {
+            _pinnedHostsCount = 0;
+            AiHostsManager.ClearHostsEntries();
+        }
 
         var cts = Interlocked.Exchange(ref _runCts, null);
         if (cts is not null)
@@ -390,6 +451,9 @@ public sealed class GeoProxyService : IDisposable
         }
     }
 
+    private Task<(TcpClient UpstreamTcp, Stream UpstreamStream)?> ConnectUpstreamForSniAsync(string host, int port, CancellationToken ct) =>
+        ConnectUpstreamWithFailoverAsync(host, port, ct);
+
     private async Task<(TcpClient, Stream)?> ConnectUpstreamWithFailoverAsync(string host, int port, CancellationToken ct)
     {
         List<GeoProxyEndpoint> snapshot;
@@ -473,8 +537,10 @@ public sealed class GeoProxyService : IDisposable
         {
             try
             {
-                Log(LogLevel.Info, "Фоновое пополнение пула зарубежных узлов TikTok…");
-                var fresh = await _hunter.HuntLiveTikTokNodesAsync(6, 90, null, _runCts.Token).ConfigureAwait(false);
+                bool probeAi = GeoServicePacks.HasAnyAiPackEnabled(_activeSettings);
+                bool probeTikTok = GeoServicePacks.HasTikTokEnabled(_activeSettings);
+                Log(LogLevel.Info, "Фоновое пополнение пула зарубежных узлов AI / TikTok…");
+                var fresh = await _hunter.HuntLiveNodesAsync(probeAi, probeTikTok, 5, 140, null, _runCts.Token).ConfigureAwait(false);
                 if (fresh.Count > 0)
                 {
                     lock (_poolLock)
@@ -598,12 +664,13 @@ public sealed class GeoProxyService : IDisposable
         return list;
     }
 
-    private static async Task<List<GeoProxyEndpoint>> ProbeCustomNodesAsync(List<GeoProxyEndpoint> nodes, CancellationToken ct)
+    private static async Task<List<GeoProxyEndpoint>> ProbeCustomNodesAsync(List<GeoProxyEndpoint> nodes, bool probeAi, CancellationToken ct)
     {
+        string target = probeAi ? "gemini.google.com" : "www.tiktok.com";
         var results = await Task.WhenAll(nodes.Select(async ep =>
         {
-            var (ok, ms, _) = await GeoProxyUpstreamConnector.ProbeTikTokAsync(ep, TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-            return ok ? ep with { LatencyMs = ms, IsAlive = true } : null;
+            var (ok, ms, _) = await GeoProxyUpstreamConnector.ProbeHostTlsAsync(ep, target, "/robots.txt", TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            return ok ? ep with { LatencyMs = ms, IsAlive = true, VerifiedTag = "Свой ✓" } : null;
         })).ConfigureAwait(false);
 
         return results.Where(r => r is not null).Cast<GeoProxyEndpoint>().OrderBy(r => r.LatencyMs).ToList();
@@ -633,6 +700,8 @@ public sealed class GeoProxyService : IDisposable
             text,
             _activeSettings.LocalPort,
             _pacManager.IsApplied,
+            _sniServer is { IsRunning: true },
+            _pinnedHostsCount,
             active,
             healthy,
             Volatile.Read(ref _activeConnections),

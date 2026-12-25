@@ -1,5 +1,20 @@
 # История изменений Nebula
 
+## v3.7.0
+### Новое — AI Unlocker для всех нейросетей (Сайты + Приложения + IDE + CLI)
+- **Прозрачный Layer-4 TLS SNI-роутер (`127.0.0.2:443`) без MITM и подмены сертификатов:**
+  - Ловит трафик **десктопных приложений, IDE и CLI**, которые игнорируют системный PAC браузера — **Google Antigravity IDE, Gemini App, ChatGPT Desktop, Claude Desktop, Claude Code CLI, Cursor, VS Code GitHub Copilot, Windsurf, JetBrains AI, Python/Node SDK**.
+  - **Незаметность (Zero-MITM):** SNI-роутер не расшифровывает TLS и не ставит самоподписанных сертификатов — сохраняется 100% нативный TLS/JA3-отпечаток, HTTP/2, gRPC и Certificate Pinning.
+  - Работает через изолированный блок `# BEGIN NEBULA AI UNLOCKER` в `hosts` (не затрагивает пользовательские записи и блок Roblox CDN, автоматически удаляется при выключении, выходе или после аварийной перезагрузки ПК).
+- **5 полных пакетов нейросетей (в дополнение к TikTok и Spotify):**
+  - **Google Gemini, Antigravity, AI Studio, NotebookLM & Veo/Flow** (`gemini.google.com`, `aistudio.google.com`, `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com`, `daily-cloudcode-pa.googleapis.com`, `antigravity-pa.googleapis.com`, `aisandbox-pa.googleapis.com` и др.).
+  - **ChatGPT, Sora, Codex & OpenAI** (веб + Desktop App + API).
+  - **Claude, Claude Desktop & Claude Code CLI** (`claude.ai`, `api.anthropic.com` и др.).
+  - **Cursor, GitHub Copilot, Windsurf, JetBrains AI, v0, Bolt, Lovable, Replit**.
+  - **Grok, Perplexity, Midjourney, Suno, ElevenLabs, Runway, Kling, Luma, HeyGen, Poe, Character.AI, Mistral, OpenRouter, Groq, HuggingFace, CivitAI, Canva, Notion, DeepSeek**.
+- **Двойная защита:** браузеры (включая Chrome/Edge с Secure DoH) идут через Windows PAC, а приложения/IDE/CLI — через SNI-роутер `127.0.0.2:443`. Игры, Discord, YouTube, Gmail, Поиск Google и банки всегда остаются 100% напрямую (`DIRECT`).
+- **Проверка узлов напрямую до `gemini.google.com` + `www.tiktok.com`** с отбраковкой забаненных IP (`403 / 451 / 429`) и быстрыми пресетами в 1 клик (*Все нейросети + TikTok / Только нейросети / Только TikTok*).
+
 ## v3.6.0
 ### Новое — TikTok / Гео-обход (Split-Tunnel Proxy)
 - **Третий независимый переключатель «TikTok / Гео-обход»** прямо на Главной странице, в боковом меню, верхней панели и системном трее — работает прямо в вашем **обычном браузере с уже авторизованным аккаунтом** (Chrome, Edge, Яндекс.Браузер, Opera, Brave, Firefox).

@@ -360,10 +360,10 @@ public partial class MainWindow : Window
     {
         var (text, brushKey) = status.State switch
         {
-            GeoProxyState.Running => ($"TikTok: {status.ActiveUpstream?.Country ?? "ON"}", "ActiveBrush"),
-            GeoProxyState.Searching => ("TikTok: Поиск…", "WarnBrush"),
-            GeoProxyState.Faulted => ("TikTok: Ошибка", "DangerBrush"),
-            _ => ("TikTok: Выкл", "InkMutedBrush")
+            GeoProxyState.Running => ($"AI / TikTok: {status.ActiveUpstream?.Country ?? "ON"}", "ActiveBrush"),
+            GeoProxyState.Searching => ("AI / TikTok: Поиск…", "WarnBrush"),
+            GeoProxyState.Faulted => ("AI / TikTok: Ошибка", "DangerBrush"),
+            _ => ("AI / TikTok: Выкл", "InkMutedBrush")
         };
 
         GeoTitleStatusText.Text = text;
