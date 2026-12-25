@@ -71,7 +71,9 @@
 
                             <WrapPanel Margin="0,0,0,10">
                                 <Button Content="Все нейросети + TikTok" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnPresetAllClick" />
-                                <Button Content="Только нейросети (AI Unlocker)" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnPresetAiOnlyClick" />
+                                <Button Content="Только нейросети (AI)" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnPresetAiOnlyClick" />
+                                <Button Content="Софт, Игры и Дизайн" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnPresetSoftGamesClick" />
+                                <Button Content="Максимум (Все 13)" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,6,6" Click="OnPresetMaxAllClick" />
                                 <Button Content="Только TikTok" Style="{StaticResource SecondaryButton}" Padding="9,4" Margin="0,0,0,6" Click="OnPresetTikTokOnlyClick" />
                             </WrapPanel>
 

@@ -84,6 +84,21 @@ public partial class ListsView : System.Windows.Controls.UserControl
         RefreshIpSetInfo();
     }
 
+    private void OnSelectAllPacksClick(object sender, RoutedEventArgs e)
+    {
+        foreach (var cb in _packToggles.Values)
+            cb.IsChecked = true;
+        _controller.NotifyToast($"Отмечены все {_packToggles.Count} наборов сервисов — нажмите «Сохранить и применить».");
+    }
+
+    private void OnSelectBasePacksClick(object sender, RoutedEventArgs e)
+    {
+        var baseIds = new HashSet<string>(["youtube", "discord", "cloudflare", "games", "social"], StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, cb) in _packToggles)
+            cb.IsChecked = baseIds.Contains(id);
+        _controller.NotifyToast("Выбран базовый набор сервисов — нажмите «Сохранить и применить».");
+    }
+
     private void RefreshIpSetInfo()
     {
         var mode = _controller.Lists.DetectIpSetMode();

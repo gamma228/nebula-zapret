@@ -71,10 +71,16 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Margin="2,0,0,10">
-                            <TextBlock Text="Наборы сервисов" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock Text="Добавляются в list-general-user.txt автоматически" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
-                        </StackPanel>
+                        <Grid Grid.Row="0" Margin="2,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Наборы сервисов (18)" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="Добавляются в list-general-user.txt автоматически" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                <Button Content="Все" Style="{StaticResource SecondaryButton}" Padding="8,3" Margin="0,0,4,0" Click="OnSelectAllPacksClick" ToolTip="Включить все 18 наборов сервисов" />
+                                <Button Content="База" Style="{StaticResource SecondaryButton}" Padding="8,3" Click="OnSelectBasePacksClick" ToolTip="Оставить базовый набор (YouTube, Discord, Cloudflare, Игры, Соцсети)" />
+                            </StackPanel>
+                        </Grid>
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="PacksPanel" />
                         </ScrollViewer>

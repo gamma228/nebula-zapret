@@ -592,7 +592,9 @@ internal static class Program
 
             // Verify CHANGELOG.md exists and contains current release notes
             var changelog = File.ReadAllText(Path.Combine(repoRoot, "CHANGELOG.md"));
-            Assert(changelog.Contains("## v3.7.0") && changelog.Contains("## v3.6.0") && changelog.Contains("## v3.5.1") && changelog.Contains("## v3.5.0") && changelog.Contains("## v3.4.0"), "CHANGELOG.md missing expected version sections");
+            Assert(changelog.Contains("## v3.8.0") && changelog.Contains("## v3.7.0") && changelog.Contains("## v3.6.0") && changelog.Contains("## v3.5.1"), "CHANGELOG.md missing expected version sections");
+            Assert(DomainListsManager.BuiltInPacks.Count == 18, $"Expected 18 DPI service packs, got {DomainListsManager.BuiltInPacks.Count}");
+            Assert(GeoServicePacks.All.Count == 13, $"Expected 13 Geo-Unblock packs, got {GeoServicePacks.All.Count}");
         });
 
         Run("GeoProxy (TikTok Split-Tunnel): endpoint parser, PAC rules, SOCKS5 remote-DNS tunnel & local CONNECT proxy work end-to-end", () =>
@@ -612,6 +614,14 @@ internal static class Program
                 && fullDomains.Contains("daily-cloudcode-pa.googleapis.com") && fullDomains.Contains("claude.ai")
                 && fullDomains.Contains("cursor.sh") && fullDomains.Contains("grok.com") && fullDomains.Contains("example.org"),
                 "Full AI + TikTok geo domain resolution mismatch");
+
+            var allPacksSet = new GeoProxySettings { EnabledGeoPacks = [.. GeoServicePacks.AllPackIds] };
+            var allExactHosts = GeoServicePacks.ResolveExactHostsEntries(allPacksSet);
+            Assert(allExactHosts.Contains("figma.com") && allExactHosts.Contains("hub.docker.com")
+                && allExactHosts.Contains("download.jetbrains.com") && allExactHosts.Contains("nexusmods.com")
+                && allExactHosts.Contains("store.supercell.com") && allExactHosts.Contains("netflix.com")
+                && !allExactHosts.Contains("youtube.com") && !allExactHosts.Contains("google.com") && !allExactHosts.Contains("sberbank.ru"),
+                "All 13 Geo packs must include software/games/design without touching YouTube/Google/banks");
 
             var exactHosts = GeoServicePacks.ResolveExactHostsEntries(fullSet);
             Assert(exactHosts.Contains("generativelanguage.googleapis.com") && exactHosts.Contains("antigravity-pa.googleapis.com")

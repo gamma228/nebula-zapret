@@ -63,6 +63,39 @@ public sealed class DomainListsManager
         new("tiktok", "TikTok (DPI + CDN)", "Домены TikTok и видео CDN (для снятия DPI-торможения провайдера)", [
             "tiktok.com", "tiktokv.com", "tiktokcdn.com", "tiktokcdn-eu.com", "tiktokcdn-us.com",
             "byteoversea.com", "ttwstatic.com", "ibytedtos.com", "ibyteimg.com", "muscdn.com", "musical.ly"
+        ]),
+        new("comms", "Мессенджеры и звонки", "WhatsApp, Viber, Signal, Element/Matrix, TeamSpeak, Slack, Zoom", [
+            "whatsapp.com", "whatsapp.net", "web.whatsapp.com", "viber.com", "signal.org",
+            "whispersystems.org", "element.io", "matrix.org", "teamspeak.com", "slack.com", "zoom.us"
+        ]),
+        new("mods_gaming", "Моды, Minecraft и FACEIT", "NexusMods, CurseForge, Modrinth, Minecraft, FACEIT, Supercell, Itch.io, GOG", [
+            "nexusmods.com", "curseforge.com", "modrinth.com", "minecraft.net", "mojang.com",
+            "xboxlive.com", "faceit.com", "hltv.org", "itch.io", "gog.com", "humblebundle.com",
+            "supercell.com", "brawlstars.com", "clashroyale.com", "wargaming.net", "escapefromtarkov.com",
+            "bungie.net", "warframe.com", "hoyoverse.com"
+        ]),
+        new("anime_media", "Аниме, кино и книги", "Shikimori, Crunchyroll, MangaDex, Patreon, Vimeo, Rutracker, Flibusta, Archive", [
+            "shikimori.one", "shikimori.me", "crunchyroll.com", "mangadex.org", "patreon.com",
+            "vimeo.com", "vimeocdn.com", "rutracker.org", "nnmclub.to", "rutor.info",
+            "flibusta.is", "hdrezka.ag", "imdb.com", "archive.org"
+        ]),
+        new("design_work", "Дизайн, работа и переводы", "Figma, Notion, Miro, Canva, DeepL, Grammarly, Trello, Behance, Dribbble", [
+            "figma.com", "notion.so", "miro.com", "canva.com", "deepl.com", "grammarly.com",
+            "trello.com", "atlassian.com", "behance.net", "dribbble.com", "framer.com", "linear.app"
+        ]),
+        new("drivers_soft", "Драйверы, софт и облака", "Intel, NVIDIA, AMD, JetBrains, Adobe, Docker, Mega, Proton, Dropbox, GitLab", [
+            "intel.com", "nvidia.com", "amd.com", "jetbrains.com", "adobe.com", "docker.com", "docker.io",
+            "mega.nz", "mega.io", "proton.me", "protonmail.com", "dropbox.com",
+            "sourceforge.net", "codeberg.org", "gitlab.com", "vercel.com", "supabase.com"
+        ]),
+        new("music_audio", "Музыка и аудио", "SoundCloud, Spotify, Bandcamp, Tidal, Deezer, Last.fm, Genius", [
+            "soundcloud.com", "sndcdn.com", "soundcloud.cloud", "spotify.com", "scdn.co", "spotifycdn.com",
+            "bandcamp.com", "bcbits.com", "tidal.com", "deezer.com", "last.fm", "genius.com"
+        ]),
+        new("knowledge", "Знания, архивы и форумы", "Wikipedia, Archive.org, StackOverflow, Medium, Substack, Quora, Reddit", [
+            "wikipedia.org", "wikimedia.org", "archive.org", "web.archive.org",
+            "stackoverflow.com", "stackexchange.com", "medium.com", "substack.com",
+            "quora.com", "reddit.com", "redd.it", "redditmedia.com", "news.ycombinator.com"
         ])
     ];
 

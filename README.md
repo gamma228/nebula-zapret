@@ -1,4 +1,4 @@
-# Nebula v3.7
+# Nebula v3.8
 
 Полностью собственный высокопроизводительный клиент обхода DPI для Windows 10/11 на **нативном пакетном движке Nebula Core (.NET 9)** — без `winws2.exe`, без `cygwin1.dll`, без Lua и сторонних `.bat`/`.bin` файлов. Единственный внешний системный компонент — официальный WHQL-подписанный драйвер перехвата пакетов Windows **WinDivert 2.2**.
 
@@ -10,7 +10,7 @@
 
 ---
 
-## Архитектура и возможности Nebula Core v3.7
+## Архитектура и возможности Nebula Core v3.8
 
 * **100% нативный пакетный движок на C# (.NET 9):**
   * **Zero-Overhead Kernel Filter (`WinDivert 2.2`):** ядро Windows перехватывает **только handshake-пакеты** (`SYN/FIN/RST`, `TLS ClientHello/ServerHello`, `HTTP`, `QUIC Initial`, `STUN`, `Discord Discovery`) — **100% трафика загрузок (HTTPS `0x17`), голосовых/видеопотоков Discord (RTP/SRTP/DTLS) и игрового UDP вообще не покидает ядро Windows!** Снижение нагрузки с ~50 000 пак/с до ~20 пак/с и сохранение 100% гигабитной скорости и стабильности сети.
@@ -23,10 +23,10 @@
   * **Умная ортогональная ротация + Global Winner Memory:** при сбое оркестратор пропускает однотипные варианты и сразу пробует рецепт с другим способом отравления, закрепляет победивший рецепт по **TLS ServerHello** для каждого из **60 CDN-семейств** и сразу стартует новые домены с уже найденного лучшего рецепта провайдера.
 * **Авто-фикс Roblox CDN без VPN (`tr.rbxcdn.com`):**
   * Автоматически обходит пустой ответ GeoDNS Roblox в РФ: динамически находит самый быстрый живой Akamai IP (через `trak.rbxcdn.com` / `1.1.1.1` DoH), проверяет реальное TLS-рукопожатие и закрепляет его в изолированном блоке `# BEGIN NEBULA` файла `hosts` — картинки, аватары, профили и инвентарь грузятся напрямую без VPN.
-* **Встроенный AI Unlocker и TikTok / Гео-обход (третий независимый переключатель — PAC + Zero-MITM SNI-роутер `127.0.0.2:443`):**
-  * Разблокирует почти все нейросети (**Google Gemini, Antigravity IDE, AI Studio, NotebookLM, ChatGPT + Desktop App, Claude + Desktop/CLI, Cursor, GitHub Copilot, Windsurf, Grok, Perplexity, Midjourney, Suno, ElevenLabs, Runway, Canva, Notion**) и **TikTok** — одновременно в **обычном браузере** (через Windows PAC) и в **десктопных приложениях / IDE / CLI** (через прозрачный SNI-роутер `127.0.0.2:443` без MITM-сертификатов с сохранением нативного TLS/JA3, HTTP/2 и gRPC).
-  * **Игры, Discord, YouTube, Gmail, Поиск Google и банки остаются 100% напрямую (`DIRECT`) без VPN.**
-  * Встроенный авто-поиск живых зарубежных узлов (DE, NL, PL, FR, GB, US) с реальной TLS 1.3 проверкой до `gemini.google.com` и `www.tiktok.com`, автопереключением при сбое (failover) и поддержкой своих чистых `SOCKS5 / HTTP / HTTPS` прокси с приоритетом #1.
+* **Встроенный AI Unlocker, TikTok и Гео-обход софта (13 пакетов — PAC + Zero-MITM SNI-роутер `127.0.0.2:443`):**
+  * Разблокирует почти все нейросети (**Google Gemini, Antigravity IDE, AI Studio, NotebookLM, ChatGPT + Desktop App, Claude + Desktop/CLI, Cursor, GitHub Copilot, Windsurf, Grok, Perplexity, Midjourney, Suno, ElevenLabs, Runway**), **TikTok**, **дизайн и работу** (`Figma, Canva, Miro, Adobe, Notion, DeepL, Grammarly`), **игры и лаунчеры** (`Supercell / Brawl Stars, Epic Games, EA, Ubisoft, NexusMods, CurseForge, Modrinth`), **драйверы и разработку** (`Docker Hub, JetBrains, Intel, NVIDIA, AMD, VMware, LinkedIn, Coursera`), **медиа, соцсети и связь** (`Spotify, Netflix, Crunchyroll, Instagram, X, Slack, Zoom, Signal`) — одновременно в браузере и в десктопных приложениях / IDE / CLI без MITM-сертификатов.
+  * **Игры (трафик матчей), Discord, YouTube, Gmail, Поиск Google и банки остаются 100% напрямую (`DIRECT`) без VPN.**
+  * Плюс **18 DPI-пакетов** в разделе «Домены и списки» и **78 CDN-семейств** в Умном оркестраторе для 100% скорости напрямую через WinDivert.
 * **Встроенный Telegram WS + HTTP/2 Media Proxy (второй независимый переключатель) + QR-код:**
   * Нативный MTProto → WebSocket + **HTTP/2 Media Accelerator** на .NET 9 (`POST https://kws{dc}.*/api`, до 8 параллельных потоков, 2 МБ HTTP/2 окно) — фото, голосовые, кружочки, видео и файлы грузятся на полной скорости через Cloudflare на всех **DC1–DC5** без зависаний на 0%.
   * **Domain Fronting первым** для мгновенных чатов (~230 мс), подключение в 1 клик (`tg://proxy`), **живой QR-код** прямо в окне для подключения телефона по Wi-Fi (с автонастройкой Windows Firewall), **Радар DC1–DC5** и CF Fallback.

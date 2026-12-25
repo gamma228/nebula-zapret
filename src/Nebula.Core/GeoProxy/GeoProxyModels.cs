@@ -140,6 +140,18 @@ public static class GeoServicePacks
         "ai_google", "ai_openai", "ai_anthropic", "ai_coding", "ai_other", "tiktok"
     ];
 
+    public static IReadOnlyList<string> AllSoftwareAndGamesPackIds { get; } =
+    [
+        "creative_design", "games_geo", "dev_cloud", "streaming_media", "voice_comms"
+    ];
+
+    public static IReadOnlyList<string> AllPackIds { get; } =
+    [
+        "ai_google", "ai_openai", "ai_anthropic", "ai_coding", "ai_other",
+        "tiktok", "creative_design", "games_geo", "dev_cloud", "spotify",
+        "streaming_media", "social_geo", "voice_comms"
+    ];
+
     public static IReadOnlyList<string> TikTokCoreApiDomains { get; } =
     [
         "tiktok.com", "tiktokv.com", "tiktokv.eu", "tiktokv.us", "tiktokw.eu", "tiktokw.us",
@@ -279,7 +291,133 @@ public static class GeoServicePacks
             "Веб-плеер, десктопное приложение, авторизация и рекомендации Spotify без VPN на весь ПК",
             IsAiPack: false,
             Domains: ["spotify.com", "scdn.co", "spotifycdn.com"],
-            ExactHostsEntries: ["spotify.com", "www.spotify.com", "open.spotify.com", "accounts.spotify.com", "api.spotify.com", "spclient.wg.spotify.com"])
+            ExactHostsEntries: ["spotify.com", "www.spotify.com", "open.spotify.com", "accounts.spotify.com", "api.spotify.com", "spclient.wg.spotify.com"]),
+
+        new(
+            "creative_design",
+            "Дизайн и работа (Figma, Canva, Miro, Adobe, Notion, DeepL)",
+            "Figma, Canva, Miro, Adobe Creative Cloud, Notion, Behance, Dribbble, Framer, Linear, Grammarly, DeepL (сайты + приложения)",
+            IsAiPack: false,
+            Domains:
+            [
+                "figma.com", "canva.com", "miro.com", "realtimeboard.com", "notion.so",
+                "adobe.com", "adobelogin.com", "adobe.io", "behance.net", "dribbble.com",
+                "framer.com", "linear.app", "grammarly.com", "deepl.com"
+            ],
+            ExactHostsEntries:
+            [
+                "figma.com", "www.figma.com", "static.figma.com",
+                "canva.com", "www.canva.com",
+                "miro.com", "www.miro.com", "realtimeboard.com",
+                "notion.so", "www.notion.so",
+                "adobe.com", "www.adobe.com", "auth.services.adobe.com", "ims-na1.adobelogin.com", "cc-api-data.adobe.io",
+                "behance.net", "www.behance.net", "dribbble.com", "framer.com", "linear.app",
+                "grammarly.com", "api.grammarly.com", "deepl.com", "www.deepl.com", "api-free.deepl.com"
+            ]),
+
+        new(
+            "games_geo",
+            "Игры и лаунчеры (Supercell, Epic, EA, Ubisoft, NexusMods, Riot)",
+            "Brawl Stars / Supercell, Epic Games Store, EA App, Ubisoft Connect, Battle.net, Rockstar, NexusMods, CurseForge, Modrinth, Xbox, PlayStation",
+            IsAiPack: false,
+            Domains:
+            [
+                "supercell.com", "brawlstars.com", "clashroyale.com", "clashofclans.com",
+                "epicgames.com", "nexusmods.com", "curseforge.com", "modrinth.com",
+                "ea.com", "origin.com", "ubisoft.com", "riotgames.com", "battle.net", "blizzard.com",
+                "rockstargames.com", "xbox.com", "playstation.com", "nintendo.com"
+            ],
+            ExactHostsEntries:
+            [
+                "supercell.com", "store.supercell.com", "id.supercell.com", "brawlstars.com", "clashroyale.com", "clashofclans.com",
+                "epicgames.com", "store.epicgames.com", "launcher-public-service-prod06.ol.epicgames.com", "account-public-service-prod.ol.epicgames.com",
+                "nexusmods.com", "www.nexusmods.com", "api.nexusmods.com", "curseforge.com", "www.curseforge.com", "modrinth.com",
+                "ea.com", "www.ea.com", "origin.com", "ubisoft.com", "connect.ubisoft.com",
+                "riotgames.com", "auth.riotgames.com", "battle.net", "blizzard.com",
+                "rockstargames.com", "socialclub.rockstargames.com", "xbox.com", "playstation.com", "store.playstation.com", "nintendo.com"
+            ]),
+
+        new(
+            "dev_cloud",
+            "Софт, драйверы и разработка (Docker, JetBrains, Intel, NVIDIA, AMD)",
+            "Docker Hub, JetBrains IDE, драйверы Intel/NVIDIA/AMD, Dell/HP, VMware, Oracle, Atlassian/Jira/Trello, LinkedIn, Medium, Coursera, Vercel, Supabase",
+            IsAiPack: false,
+            Domains:
+            [
+                "docker.com", "docker.io", "jetbrains.com",
+                "intel.com", "amd.com", "nvidia.com",
+                "dell.com", "hp.com", "cisco.com", "broadcom.com", "vmware.com", "oracle.com",
+                "atlassian.com", "jira.com", "trello.com",
+                "linkedin.com", "medium.com", "coursera.org", "udemy.com", "kaggle.com",
+                "mongodb.com", "supabase.com", "vercel.com", "netlify.com", "render.com", "fly.io"
+            ],
+            ExactHostsEntries:
+            [
+                "docker.com", "hub.docker.com", "registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com",
+                "jetbrains.com", "www.jetbrains.com", "account.jetbrains.com", "download.jetbrains.com", "plugins.jetbrains.com",
+                "intel.com", "www.intel.com", "downloadmirror.intel.com",
+                "amd.com", "www.amd.com", "drivers.amd.com",
+                "nvidia.com", "www.nvidia.com", "us.download.nvidia.com",
+                "dell.com", "hp.com", "cisco.com", "broadcom.com", "vmware.com", "oracle.com",
+                "atlassian.com", "trello.com", "linkedin.com", "www.linkedin.com", "medium.com", "www.medium.com",
+                "coursera.org", "www.coursera.org", "udemy.com", "kaggle.com",
+                "mongodb.com", "supabase.com", "vercel.com", "netlify.com", "render.com", "fly.io"
+            ]),
+
+        new(
+            "streaming_media",
+            "Кино, аниме и медиа (Netflix, Crunchyroll, Tidal, Deezer, Patreon, Vimeo)",
+            "Netflix, Crunchyroll, SoundCloud, Tidal, Deezer, Patreon, Vimeo, IMDb",
+            IsAiPack: false,
+            Domains:
+            [
+                "netflix.com", "crunchyroll.com", "tidal.com", "deezer.com",
+                "patreon.com", "vimeo.com", "soundcloud.com", "imdb.com", "rottentomatoes.com"
+            ],
+            ExactHostsEntries:
+            [
+                "netflix.com", "www.netflix.com", "crunchyroll.com", "www.crunchyroll.com",
+                "tidal.com", "listen.tidal.com", "deezer.com", "www.deezer.com",
+                "patreon.com", "www.patreon.com", "vimeo.com", "www.vimeo.com",
+                "soundcloud.com", "www.soundcloud.com", "imdb.com", "www.imdb.com"
+            ]),
+
+        new(
+            "social_geo",
+            "Соцсети (Instagram, Threads, X / Twitter, Facebook, Reddit, Quora)",
+            "Instagram, Threads, X/Twitter, Facebook, Reddit, Quora и Pinterest через зарубежный IP",
+            IsAiPack: false,
+            Domains:
+            [
+                "instagram.com", "cdninstagram.com", "threads.net",
+                "x.com", "twitter.com", "twimg.com",
+                "facebook.com", "fbcdn.net", "quora.com", "reddit.com", "redd.it", "redditmedia.com", "pinterest.com"
+            ],
+            ExactHostsEntries:
+            [
+                "instagram.com", "www.instagram.com", "i.instagram.com",
+                "threads.net", "www.threads.net",
+                "x.com", "www.x.com", "api.x.com", "twitter.com", "www.twitter.com",
+                "facebook.com", "www.facebook.com",
+                "quora.com", "www.quora.com", "reddit.com", "www.reddit.com", "old.reddit.com", "pinterest.com", "www.pinterest.com"
+            ]),
+
+        new(
+            "voice_comms",
+            "Связь и рабочие чаты (Slack, Zoom, WhatsApp Web, Signal, Viber, Element)",
+            "Slack, Zoom, WhatsApp Web, Signal, Viber, Google Meet, Element / Matrix",
+            IsAiPack: false,
+            Domains:
+            [
+                "slack.com", "zoom.us", "whatsapp.com", "signal.org", "viber.com",
+                "meet.google.com", "element.io", "matrix.org"
+            ],
+            ExactHostsEntries:
+            [
+                "slack.com", "app.slack.com", "zoom.us", "www.zoom.us",
+                "whatsapp.com", "web.whatsapp.com", "signal.org", "chat.signal.org",
+                "viber.com", "www.viber.com", "meet.google.com", "element.io", "app.element.io", "matrix.org"
+            ])
     ];
 
     public static IReadOnlyList<string> ResolveActiveDomains(GeoProxySettings settings)

@@ -1,5 +1,19 @@
 # История изменений Nebula
 
+## v3.8.0
+### Новое — Расширенная база заблокированных в РФ софтов, приложений, игр и сайтов
+- **6 новых пакетов в «AI Unlocker и Гео-обход» (теперь 13 пакетов — работают и в браузерах через PAC, и в десктопных приложениях через Zero-MITM SNI-роутер `127.0.0.2:443`):**
+  - **Дизайн и работа:** Figma, Canva, Miro, Adobe Creative Cloud, Notion, Behance, Dribbble, Framer, Linear, Grammarly, DeepL.
+  - **Игры и лаунчеры:** Brawl Stars / Supercell, Epic Games Store, EA App, Ubisoft Connect, Battle.net, Rockstar, NexusMods, CurseForge, Modrinth, Xbox, PlayStation, Nintendo.
+  - **Софт, драйверы и разработка:** Docker Hub, JetBrains IDE, драйверы Intel / NVIDIA / AMD, Dell, HP, Cisco, VMware, Oracle, Atlassian / Jira / Trello, LinkedIn, Medium, Coursera, Udemy, Vercel, Supabase.
+  - **Кино, аниме и медиа:** Netflix, Crunchyroll, Tidal, Deezer, Patreon, Vimeo, SoundCloud, IMDb.
+  - **Соцсети:** Instagram, Threads, X (Twitter), Facebook, Reddit, Quora, Pinterest.
+  - **Связь и рабочие чаты:** Slack, Zoom, WhatsApp Web, Signal, Viber, Google Meet, Element / Matrix.
+- **7 новых DPI-пакетов в «Домены и списки» (теперь 18 пакетов, 100% скорости тарифа напрямую через Nebula Core):**
+  - Мессенджеры и звонки (`WhatsApp, Viber, Signal, Element, TeamSpeak, Slack, Zoom`), Моды / Minecraft / FACEIT (`NexusMods, CurseForge, Modrinth, Minecraft, FACEIT, Supercell, Itch.io, GOG`), Аниме / кино / книги (`Shikimori, Crunchyroll, MangaDex, Patreon, Rutracker, Flibusta, Archive`), Дизайн и работа, Драйверы и облака (`Intel, NVIDIA, AMD, JetBrains, Adobe, Docker, Mega, Proton, Dropbox`), Музыка (`Bandcamp, SoundCloud, Spotify, Tidal, Deezer`), Знания и форумы (`Wikipedia, Archive.org, StackOverflow, Reddit, Medium, Quora`).
+- **Кнопки быстрого выбора в 1 клик:** в «AI Unlocker и Гео-обход» добавлены **`Софт, Игры и Дизайн`** и **`Максимум (Все 13)`**, а в «Домены и списки» — **`Все`** / **`База`**.
+- **Умный оркестратор расширен до 78 CDN-семейств** (добавлены TikTok CDN, Figma, Notion, Canva, Miro, NexusMods, CurseForge, Modrinth, Supercell, FACEIT, Docker, JetBrains, NVIDIA, Intel, Bandcamp, Archive.org).
+
 ## v3.7.0
 ### Новое — AI Unlocker для всех нейросетей (Сайты + Приложения + IDE + CLI)
 - **Прозрачный Layer-4 TLS SNI-роутер (`127.0.0.2:443`) без MITM и подмены сертификатов:**

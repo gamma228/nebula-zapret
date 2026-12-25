@@ -38,7 +38,7 @@ public partial class GeoProxyView : System.Windows.Controls.UserControl
             var textStack = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
             textStack.Children.Add(new TextBlock
             {
-                Text = pack.Name,
+                Text = $"{pack.Name} ({pack.Domains.Count})",
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = (System.Windows.Media.Brush)FindResource("InkPrimaryBrush")
@@ -255,6 +255,8 @@ public partial class GeoProxyView : System.Windows.Controls.UserControl
 
     private void OnPresetAllClick(object sender, RoutedEventArgs e) => ApplyPackPreset(GeoServicePacks.AllAiAndTikTokPackIds, true, "Выбран набор: Все нейросети + TikTok.");
     private void OnPresetAiOnlyClick(object sender, RoutedEventArgs e) => ApplyPackPreset(GeoServicePacks.AllAiPackIds, true, "Выбран набор: Только нейросети (AI Unlocker).");
+    private void OnPresetSoftGamesClick(object sender, RoutedEventArgs e) => ApplyPackPreset(GeoServicePacks.AllSoftwareAndGamesPackIds, true, "Выбран набор: Софт, драйверы, дизайн и игры.");
+    private void OnPresetMaxAllClick(object sender, RoutedEventArgs e) => ApplyPackPreset(GeoServicePacks.AllPackIds, true, "Выбран максимальный набор: все 13 пакетов (AI, TikTok, Софт, Игры, Дизайн, Медиа).");
     private void OnPresetTikTokOnlyClick(object sender, RoutedEventArgs e) => ApplyPackPreset(["tiktok"], false, "Выбран набор: Только TikTok.");
 
     private void ApplyPackPreset(IReadOnlyList<string> packIds, bool enableSniRouter, string toast)

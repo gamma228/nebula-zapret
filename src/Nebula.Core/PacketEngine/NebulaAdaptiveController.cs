@@ -47,7 +47,11 @@ public sealed class NebulaAdaptiveController
         "soundcloud.com", "sndcdn.com", "soundcloud.cloud",
         "oaiusercontent.com", "oaistatic.com", "openai.com", "chatgpt.com", "claude.ai", "anthropic.com",
         "githubusercontent.com", "github.com", "githubassets.com",
-        "reddit.com", "redd.it", "redditmedia.com", "vimeocdn.com", "telegram.org"
+        "reddit.com", "redd.it", "redditmedia.com", "vimeocdn.com", "telegram.org",
+        "tiktokcdn.com", "tiktokcdn-eu.com", "tiktokcdn-us.com", "byteoversea.com",
+        "figma.com", "notion.so", "canva.com", "miro.com",
+        "nexusmods.com", "curseforge.com", "modrinth.com", "supercell.com", "faceit.com",
+        "docker.io", "jetbrains.com", "nvidia.com", "intel.com", "bandcamp.com", "archive.org"
     ];
 
     private sealed class HostRecord
