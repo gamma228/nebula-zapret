@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
+using Nebula.Core.GeoProxy;
 using Nebula.Core.Models;
 using Nebula.Core.SystemTools;
 using Nebula.Core.Telegram;
@@ -18,6 +19,7 @@ public sealed class AppStateController : IDisposable
     public OrchestratorBuilder Orchestrator { get; }
     public ZapretEngineService Engine { get; }
     public TgWsProxyService TgProxy { get; }
+    public GeoProxyService GeoProxy { get; }
     public NebulaSentinelService Sentinel { get; }
     public DomainListsManager Lists { get; }
     public DomainSnifferService Sniffer { get; }
@@ -42,10 +44,12 @@ public sealed class AppStateController : IDisposable
         Store = store;
         Settings = settings;
         Settings.TelegramProxy.EnsureValidDefaults();
+        Settings.GeoProxy.EnsureValidDefaults();
         Catalog = new StrategyCatalog(paths);
         Orchestrator = new OrchestratorBuilder(paths);
         Engine = new ZapretEngineService(paths, Catalog);
         TgProxy = new TgWsProxyService((lvl, src, msg) => Engine.Log(lvl, src, msg));
+        GeoProxy = new GeoProxyService((lvl, src, msg) => Engine.Log(lvl, src, msg));
         Sentinel = new NebulaSentinelService(
             Engine,
             () => Settings.EnableSentinelAutoHeal,
@@ -303,6 +307,80 @@ public sealed class AppStateController : IDisposable
         NotifyToast(ok ? "Telegram WS Proxy перезапущен с новыми настройками." : msg, !ok);
     }
 
+    public async Task ToggleGeoProxyAsync()
+    {
+        var state = GeoProxy.CurrentStatus.State;
+        if (state is GeoProxyState.Running or GeoProxyState.Searching)
+        {
+            await GeoProxy.StopAsync();
+            NotifyToast("TikTok / Гео-обход выключен (системный PAC восстановлен).");
+            return;
+        }
+
+        await StartGeoProxyAsync();
+    }
+
+    public async Task StartGeoProxyAsync()
+    {
+        Settings.GeoProxy.EnsureValidDefaults();
+        Store.Save(Settings);
+        var (ok, msg) = await GeoProxy.StartAsync(Settings.GeoProxy);
+        NotifyToast(msg, !ok);
+    }
+
+    public async Task RestartGeoProxyIfRunningAsync()
+    {
+        if (GeoProxy.CurrentStatus.State != GeoProxyState.Running)
+            return;
+
+        Settings.GeoProxy.EnsureValidDefaults();
+        var (ok, msg) = await GeoProxy.StartAsync(Settings.GeoProxy);
+        NotifyToast(ok ? "TikTok / Гео-обход перезапущен с новыми параметрами." : msg, !ok);
+    }
+
+    public void OpenTikTokInBrowser()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://www.tiktok.com") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            NotifyToast($"Не удалось открыть браузер: {ex.Message}", isError: true);
+        }
+    }
+
+    public void OpenTikTokIncognito()
+    {
+        try
+        {
+            var candidates = new (string Path, string Arg)[]
+            {
+                (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"), "--incognito https://www.tiktok.com"),
+                (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"), "--incognito https://www.tiktok.com"),
+                (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yandex", "YandexBrowser", "Application", "browser.exe"), "--incognito https://www.tiktok.com"),
+                (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"), "--inprivate https://www.tiktok.com"),
+                (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe"), "--inprivate https://www.tiktok.com")
+            };
+
+            foreach (var (exe, arg) in candidates)
+            {
+                if (File.Exists(exe))
+                {
+                    Process.Start(new ProcessStartInfo(exe, arg) { UseShellExecute = true });
+                    NotifyToast("TikTok открыт в режиме Инкогнито (без старых RU-кук).");
+                    return;
+                }
+            }
+
+            OpenTikTokInBrowser();
+        }
+        catch (Exception ex)
+        {
+            NotifyToast($"Не удалось запустить Инкогнито: {ex.Message}", isError: true);
+        }
+    }
+
     public string GetTgProxyLink()
     {
         Settings.TelegramProxy.EnsureValidDefaults();
@@ -431,6 +509,7 @@ public sealed class AppStateController : IDisposable
     public void Dispose()
     {
         Sentinel.Dispose();
+        GeoProxy.Dispose();
         TgProxy.Dispose();
         Engine.Dispose();
     }

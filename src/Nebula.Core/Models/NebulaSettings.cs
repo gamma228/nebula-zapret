@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Nebula.Core.GeoProxy;
+
 namespace Nebula.Core.Models;
 
 /// <summary>Основной режим запуска Nebula: умный оркестратор Nebula или выбранный пресет.</summary>
@@ -245,6 +247,7 @@ public sealed class NebulaSettings
     public OrchestratorSettings Orchestrator { get; set; } = new();
     public BypassTuningSettings Tuning { get; set; } = new();
     public TelegramProxySettings TelegramProxy { get; set; } = new();
+    public GeoProxySettings GeoProxy { get; set; } = new();
     public List<CustomStrategyDefinition> CustomStrategies { get; set; } = [];
 }
 
@@ -325,6 +328,7 @@ public sealed class SettingsStore
             {
                 var fresh = new NebulaSettings();
                 fresh.TelegramProxy.EnsureValidDefaults();
+                fresh.GeoProxy.EnsureValidDefaults();
                 return fresh;
             }
 
@@ -334,6 +338,7 @@ public sealed class SettingsStore
             {
                 var fresh = new NebulaSettings();
                 fresh.TelegramProxy.EnsureValidDefaults();
+                fresh.GeoProxy.EnsureValidDefaults();
                 return fresh;
             }
 
@@ -341,6 +346,8 @@ public sealed class SettingsStore
             loaded.Tuning ??= new BypassTuningSettings();
             loaded.TelegramProxy ??= new TelegramProxySettings();
             loaded.TelegramProxy.EnsureValidDefaults();
+            loaded.GeoProxy ??= new GeoProxySettings();
+            loaded.GeoProxy.EnsureValidDefaults();
             loaded.CustomStrategies ??= [];
             loaded.EnabledServicePacks ??= ["youtube", "discord", "cloudflare", "games", "social"];
 

@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Nebula.App.Views;
 using Nebula.Core.Engine;
+using Nebula.Core.GeoProxy;
 using Nebula.Core.Models;
 using Nebula.Core.SystemTools;
 using Nebula.Core.Telegram;
@@ -29,6 +30,7 @@ public partial class MainWindow : Window
     private readonly StrategiesView _strategiesView;
     private readonly ListsView _listsView;
     private readonly TelegramProxyView _telegramView;
+    private readonly GeoProxyView _geoProxyView;
     private readonly DnsView _dnsView;
     private readonly NetworkView _networkView;
     private readonly LogsView _logsView;
@@ -54,11 +56,12 @@ public partial class MainWindow : Window
         _autoStartTg = autoStartTg || settings.TelegramProxy.AutoStartWithApp;
         _screenshotPath = screenshotPath;
 
-        _dashboardView = new DashboardView(_controller, NavigateToOrchestrator, NavigateToStrategies, NavigateToDns, NavigateToTelegram);
+        _dashboardView = new DashboardView(_controller, NavigateToOrchestrator, NavigateToStrategies, NavigateToDns, NavigateToTelegram, NavigateToGeo);
         _orchestratorView = new OrchestratorView(_controller);
         _strategiesView = new StrategiesView(_controller);
         _listsView = new ListsView(_controller);
         _telegramView = new TelegramProxyView(_controller);
+        _geoProxyView = new GeoProxyView(_controller);
         _dnsView = new DnsView(_controller);
         _networkView = new NetworkView(_controller);
         _logsView = new LogsView(_controller);
@@ -68,6 +71,7 @@ public partial class MainWindow : Window
 
         _controller.Engine.StatusChanged += OnEngineStatusChanged;
         _controller.TgProxy.StatusChanged += OnTgProxyStatusChanged;
+        _controller.GeoProxy.StatusChanged += OnGeoProxyStatusChanged;
         _controller.SettingsChanged += UpdateRailSummary;
         _controller.ToastRequested += OnToastRequested;
 
@@ -89,8 +93,10 @@ public partial class MainWindow : Window
             InitializeTrayIcon();
 
         UpdateRailSummary();
+        RailVersionText.Text = $"v{UpdateService.GetCurrentVersionString()}";
         ApplyEngineStatus(_controller.Engine.CurrentStatus);
         ApplyTgProxyStatus(_controller.TgProxy.CurrentStatus);
+        ApplyGeoProxyStatus(_controller.GeoProxy.CurrentStatus);
 
         if (!string.IsNullOrWhiteSpace(initialPage))
             SelectPageByName(initialPage);
@@ -113,6 +119,8 @@ public partial class MainWindow : Window
             case "lists": NavLists.IsChecked = true; break;
             case "telegram":
             case "tg": NavTelegram.IsChecked = true; break;
+            case "tiktok":
+            case "geo": NavGeo.IsChecked = true; break;
             case "dns": NavDns.IsChecked = true; break;
             case "diagnostics":
             case "network": NavNetwork.IsChecked = true; break;
@@ -150,6 +158,9 @@ public partial class MainWindow : Window
 
         if (_autoStartTg)
             await _controller.StartTgProxyAsync();
+
+        if (_controller.Settings.GeoProxy.AutoStartWithApp)
+            await _controller.StartGeoProxyAsync();
 
         // Фоновая тихая проверка обновлений на GitHub
         _ = Task.Run(async () =>
@@ -201,6 +212,7 @@ public partial class MainWindow : Window
         var menu = new WinForms.ContextMenuStrip();
         var running = _controller.Engine.CurrentStatus.State == EngineState.Running;
         var tgRunning = _controller.TgProxy.CurrentStatus.State == TgProxyState.Running;
+        var geoRunning = _controller.GeoProxy.CurrentStatus.State is GeoProxyState.Running or GeoProxyState.Searching;
 
         menu.Items.Add("Открыть Nebula", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
         menu.Items.Add(running ? "Остановить обход DPI" : "Запустить обход DPI", null, async (_, _) =>
@@ -210,6 +222,10 @@ public partial class MainWindow : Window
         menu.Items.Add(tgRunning ? "Выключить Telegram WS Proxy" : "Включить Telegram WS Proxy", null, async (_, _) =>
         {
             await Dispatcher.InvokeAsync(async () => await _controller.ToggleTgProxyAsync());
+        });
+        menu.Items.Add(geoRunning ? "Выключить TikTok / Гео-обход" : "Включить TikTok / Гео-обход", null, async (_, _) =>
+        {
+            await Dispatcher.InvokeAsync(async () => await _controller.ToggleGeoProxyAsync());
         });
         menu.Items.Add("Открыть прокси в Telegram", null, (_, _) => Dispatcher.Invoke(() => _controller.OpenTgProxyInTelegram()));
         menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -260,6 +276,7 @@ public partial class MainWindow : Window
     {
         _exiting = true;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        await _controller.GeoProxy.StopAsync();
         await _controller.TgProxy.StopAsync();
         await _controller.Engine.StopAsync();
         ApplyPendingUpdateOnExitIfAny();
@@ -321,6 +338,7 @@ public partial class MainWindow : Window
         else if (sender == NavStrategies) PageHost.Content = _strategiesView;
         else if (sender == NavLists) PageHost.Content = _listsView;
         else if (sender == NavTelegram) PageHost.Content = _telegramView;
+        else if (sender == NavGeo) PageHost.Content = _geoProxyView;
         else if (sender == NavDns) PageHost.Content = _dnsView;
         else if (sender == NavNetwork) PageHost.Content = _networkView;
         else if (sender == NavLogs) PageHost.Content = _logsView;
@@ -331,7 +349,31 @@ public partial class MainWindow : Window
     private void NavigateToStrategies() => NavStrategies.IsChecked = true;
     private void NavigateToDns() => NavDns.IsChecked = true;
     private void NavigateToTelegram() => NavTelegram.IsChecked = true;
+    private void NavigateToGeo() => NavGeo.IsChecked = true;
     private void OnTgStatusPillClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => NavigateToTelegram();
+    private void OnGeoStatusPillClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => NavigateToGeo();
+
+    private void OnGeoProxyStatusChanged(GeoProxyStatus status) =>
+        Dispatcher.BeginInvoke(() => ApplyGeoProxyStatus(status));
+
+    private void ApplyGeoProxyStatus(GeoProxyStatus status)
+    {
+        var (text, brushKey) = status.State switch
+        {
+            GeoProxyState.Running => ($"TikTok: {status.ActiveUpstream?.Country ?? "ON"}", "ActiveBrush"),
+            GeoProxyState.Searching => ("TikTok: Поиск…", "WarnBrush"),
+            GeoProxyState.Faulted => ("TikTok: Ошибка", "DangerBrush"),
+            _ => ("TikTok: Выкл", "InkMutedBrush")
+        };
+
+        GeoTitleStatusText.Text = text;
+        var brush = (System.Windows.Media.Brush)FindResource(brushKey);
+        GeoTitleStatusDot.Fill = brush;
+        GeoTitleStatusText.Foreground = status.State == GeoProxyState.Running
+            ? brush
+            : (System.Windows.Media.Brush)FindResource("InkSecondaryBrush");
+        RebuildTrayMenu();
+    }
 
     private void OnTgProxyStatusChanged(TgProxyStatusSnapshot status) =>
         Dispatcher.BeginInvoke(() => ApplyTgProxyStatus(status));

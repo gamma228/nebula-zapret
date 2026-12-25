@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
+using Nebula.Core.GeoProxy;
 using Nebula.Core.Models;
 using Nebula.Core.PacketEngine;
 using Nebula.Core.SystemTools;
@@ -591,7 +592,141 @@ internal static class Program
 
             // Verify CHANGELOG.md exists and contains current release notes
             var changelog = File.ReadAllText(Path.Combine(repoRoot, "CHANGELOG.md"));
-            Assert(changelog.Contains("## v3.5.1") && changelog.Contains("## v3.5.0") && changelog.Contains("## v3.4.0"), "CHANGELOG.md missing expected version sections");
+            Assert(changelog.Contains("## v3.6.0") && changelog.Contains("## v3.5.1") && changelog.Contains("## v3.5.0") && changelog.Contains("## v3.4.0"), "CHANGELOG.md missing expected version sections");
+        });
+
+        Run("GeoProxy (TikTok Split-Tunnel): endpoint parser, PAC rules, SOCKS5 remote-DNS tunnel & local CONNECT proxy work end-to-end", () =>
+        {
+            Assert(GeoProxyEndpoint.TryParse("socks5://alice:secret@1.2.3.4:1080", out var s5)
+                && s5 is { Scheme: UpstreamProxyScheme.Socks5, Host: "1.2.3.4", Port: 1080, Username: "alice", Password: "secret" },
+                "SOCKS5 endpoint parse failed");
+            Assert(GeoProxyEndpoint.TryParse("http://5.6.7.8:8080", out var h1)
+                && h1 is { Scheme: UpstreamProxyScheme.Http, Host: "5.6.7.8", Port: 8080 },
+                "HTTP endpoint parse failed");
+            Assert(!GeoProxyEndpoint.TryParse("# comment line", out _), "Comment must not parse as endpoint");
+
+            var fullSet = new GeoProxySettings { EnabledGeoPacks = ["tiktok", "openai"], TikTokTurboDirectVideo = false, CustomDomains = "https://example.org/app" };
+            var fullDomains = GeoServicePacks.ResolveActiveDomains(fullSet);
+            Assert(fullDomains.Contains("tiktok.com") && fullDomains.Contains("tiktokcdn.com") && fullDomains.Contains("chatgpt.com") && fullDomains.Contains("example.org"),
+                "Full geo domain resolution mismatch");
+
+            var turboSet = new GeoProxySettings { EnabledGeoPacks = ["tiktok"], TikTokTurboDirectVideo = true };
+            var turboDomains = GeoServicePacks.ResolveActiveDomains(turboSet);
+            Assert(turboDomains.Contains("tiktok.com") && !turboDomains.Contains("tiktokcdn.com"),
+                "Turbo-CDN mode must exclude tiktokcdn.com from proxied list");
+
+            var pac = SystemPacManager.BuildPacScript(10808, fullDomains);
+            Assert(pac.Contains("PROXY 127.0.0.1:10808; DIRECT") && pac.Contains("\"tiktok.com\"") && pac.Contains("return \"DIRECT\";"),
+                "PAC script generation mismatch");
+
+            // End-to-end test: local echo target <- mock RFC 1928 SOCKS5 server <- GeoProxyService (CONNECT + /nebula-geo.pac)
+            int echoPort = FindFreeTcpPort();
+            int socksPort = FindFreeTcpPort();
+            int geoPort = FindFreeTcpPort();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            using var echoListener = new TcpListener(System.Net.IPAddress.Loopback, echoPort);
+            echoListener.Start();
+            _ = Task.Run(async () =>
+            {
+                using var c = await echoListener.AcceptTcpClientAsync(cts.Token);
+                await using var st = c.GetStream();
+                var buf = new byte[64];
+                int n = await st.ReadAsync(buf, cts.Token);
+                await st.WriteAsync(buf.AsMemory(0, n), cts.Token);
+            });
+
+            string? socksRequestedDomain = null;
+            using var socksListener = new TcpListener(System.Net.IPAddress.Loopback, socksPort);
+            socksListener.Start();
+            _ = Task.Run(async () =>
+            {
+                while (!cts.Token.IsCancellationRequested)
+                {
+                    TcpClient c;
+                    try { c = await socksListener.AcceptTcpClientAsync(cts.Token); }
+                    catch { break; }
+
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using var _c = c;
+                            await using var st = c.GetStream();
+                            var greet = new byte[3];
+                            await st.ReadExactlyAsync(greet, cts.Token);
+                            await st.WriteAsync(new byte[] { 0x05, 0x00 }, cts.Token);
+
+                            var reqHdr = new byte[4];
+                            await st.ReadExactlyAsync(reqHdr, cts.Token);
+                            if (reqHdr[3] != 0x03)
+                                return;
+                            var lenBuf = new byte[1];
+                            await st.ReadExactlyAsync(lenBuf, cts.Token);
+                            var domBuf = new byte[lenBuf[0]];
+                            await st.ReadExactlyAsync(domBuf, cts.Token);
+                            var dom = System.Text.Encoding.ASCII.GetString(domBuf);
+                            var portBuf = new byte[2];
+                            await st.ReadExactlyAsync(portBuf, cts.Token);
+                            int dstPort = (portBuf[0] << 8) | portBuf[1];
+
+                            if (dstPort != echoPort)
+                                return; // Reject startup 443 probe immediately so fallback uses this mock node
+
+                            socksRequestedDomain = dom;
+                            using var targetTcp = new TcpClient();
+                            await targetTcp.ConnectAsync("127.0.0.1", dstPort, cts.Token);
+                            await st.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0 }, cts.Token);
+                            await using var targetStream = targetTcp.GetStream();
+                            var t1 = st.CopyToAsync(targetStream, cts.Token);
+                            var t2 = targetStream.CopyToAsync(st, cts.Token);
+                            await Task.WhenAny(t1, t2);
+                        }
+                        catch { }
+                    });
+                }
+            });
+
+            using var geoSvc = new GeoProxyService();
+            var geoCfg = new GeoProxySettings
+            {
+                LocalPort = geoPort,
+                AutoConfigureSystemPac = false,
+                EnableAutoFreeProxyHunt = false,
+                EnabledGeoPacks = ["tiktok"],
+                CustomUpstreams = $"socks5://127.0.0.1:{socksPort}"
+            };
+            var (started, startMsg) = geoSvc.StartAsync(geoCfg, cts.Token).GetAwaiter().GetResult();
+            Assert(started, $"GeoProxyService failed to start: {startMsg}");
+
+            // 1. Fetch PAC over HTTP
+            using (var http = new System.Net.Http.HttpClient())
+            {
+                var pacResp = http.GetStringAsync($"http://127.0.0.1:{geoPort}/nebula-geo.pac", cts.Token).GetAwaiter().GetResult();
+                Assert(pacResp.Contains($"PROXY 127.0.0.1:{geoPort}; DIRECT") && pacResp.Contains("tiktok.com"), "Served PAC invalid");
+            }
+
+            // 2. Tunnel CONNECT www.tiktok.com:{echoPort} -> mock SOCKS5 -> echo server!
+            using (var browserTcp = new TcpClient())
+            {
+                browserTcp.Connect("127.0.0.1", geoPort);
+                using var bs = browserTcp.GetStream();
+                var connectReq = System.Text.Encoding.ASCII.GetBytes($"CONNECT www.tiktok.com:{echoPort} HTTP/1.1\r\nHost: www.tiktok.com:{echoPort}\r\n\r\n");
+                bs.Write(connectReq);
+                var respBuf = new byte[128];
+                int rn = bs.Read(respBuf, 0, respBuf.Length);
+                var respStr = System.Text.Encoding.ASCII.GetString(respBuf, 0, rn);
+                Assert(respStr.Contains("200 Connection Established"), $"CONNECT failed: {respStr}");
+
+                var ping = System.Text.Encoding.ASCII.GetBytes("NEBULA-TIKTOK-OK");
+                bs.Write(ping);
+                var echoBuf = new byte[32];
+                int en = bs.Read(echoBuf, 0, echoBuf.Length);
+                Assert(System.Text.Encoding.ASCII.GetString(echoBuf, 0, en) == "NEBULA-TIKTOK-OK", "Echo through SOCKS5 tunnel mismatch");
+            }
+
+            Assert(socksRequestedDomain == "www.tiktok.com", $"Expected remote SOCKS5 DNS for www.tiktok.com, got {socksRequestedDomain}");
+            geoSvc.StopAsync().GetAwaiter().GetResult();
         });
 
         Run("UpdateService 4-stream parallel HTTP Range downloader produces exact byte-for-byte file & reports live progress", () =>

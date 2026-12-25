@@ -6,6 +6,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using Nebula.Core.Diagnostics;
 using Nebula.Core.Engine;
+using Nebula.Core.GeoProxy;
 using Nebula.Core.Models;
 using Nebula.Core.SystemTools;
 using Nebula.Core.Telegram;
@@ -19,6 +20,7 @@ public partial class DashboardView : System.Windows.Controls.UserControl
     private readonly Action _openStrategies;
     private readonly Action _openDns;
     private readonly Action _openTelegram;
+    private readonly Action _openGeo;
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<string, (Ellipse Dot, TextBlock StatusText, TextBlock DetailText)> _serviceCards = new();
     private bool _suppressEvents;
@@ -29,7 +31,8 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         Action openOrchestrator,
         Action openStrategies,
         Action openDns,
-        Action openTelegram)
+        Action openTelegram,
+        Action openGeo)
     {
         InitializeComponent();
         _controller = controller;
@@ -37,6 +40,7 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         _openStrategies = openStrategies;
         _openDns = openDns;
         _openTelegram = openTelegram;
+        _openGeo = openGeo;
 
         BuildQuickCombos();
         BuildScenarioCards();
@@ -44,9 +48,11 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         SyncFromSettings();
         ApplyEngineStatus(_controller.Engine.CurrentStatus);
         ApplyTgProxyStatus(_controller.TgProxy.CurrentStatus);
+        ApplyGeoProxyStatus(_controller.GeoProxy.CurrentStatus);
 
         _controller.Engine.StatusChanged += s => Dispatcher.BeginInvoke(() => ApplyEngineStatus(s));
         _controller.TgProxy.StatusChanged += s => Dispatcher.BeginInvoke(() => ApplyTgProxyStatus(s));
+        _controller.GeoProxy.StatusChanged += s => Dispatcher.BeginInvoke(() => ApplyGeoProxyStatus(s));
         _controller.StrategiesChanged += () => Dispatcher.BeginInvoke(SyncFromSettings);
         _controller.SettingsChanged += () => Dispatcher.BeginInvoke(SyncFromSettings);
 
@@ -55,6 +61,7 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         {
             UpdateUptimeLabel();
             ApplyTgProxyStatus(_controller.TgProxy.CurrentStatus);
+            ApplyGeoProxyStatus(_controller.GeoProxy.CurrentStatus);
         };
         _timer.Start();
 
@@ -417,6 +424,78 @@ public partial class DashboardView : System.Windows.Controls.UserControl
     private void OnOpenAutoPickerClick(object sender, RoutedEventArgs e) => _openStrategies();
     private void OnOpenDnsClick(object sender, RoutedEventArgs e) => _openDns();
     private void OnOpenTelegramPageClick(object sender, RoutedEventArgs e) => _openTelegram();
+    private void OnOpenGeoPageClick(object sender, RoutedEventArgs e) => _openGeo();
+    private void OnOpenTikTokQuickClick(object sender, RoutedEventArgs e) => _controller.OpenTikTokInBrowser();
+
+    private async void OnGeoProxyToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents)
+            return;
+
+        GeoProxyToggle.IsEnabled = false;
+        try { await _controller.ToggleGeoProxyAsync(); }
+        finally { GeoProxyToggle.IsEnabled = true; }
+    }
+
+    private void ApplyGeoProxyStatus(GeoProxyStatus st)
+    {
+        var activeBrush = (System.Windows.Media.Brush)FindResource("ActiveBrush");
+        var warnBrush = (System.Windows.Media.Brush)FindResource("WarnBrush");
+        var dangerBrush = (System.Windows.Media.Brush)FindResource("DangerBrush");
+        var mutedBrush = (System.Windows.Media.Brush)FindResource("InkMutedBrush");
+        var secondaryBrush = (System.Windows.Media.Brush)FindResource("InkSecondaryBrush");
+        var borderBrush = (System.Windows.Media.Brush)FindResource("BorderBrush");
+        var roseBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 63, 94));
+
+        _suppressEvents = true;
+        GeoProxyToggle.IsChecked = st.State is GeoProxyState.Running or GeoProxyState.Searching;
+        _suppressEvents = false;
+
+        switch (st.State)
+        {
+            case GeoProxyState.Running:
+                GeoSwitchHalo.Stroke = activeBrush;
+                GeoSwitchGlyph.Stroke = activeBrush;
+                GeoProxyCard.BorderBrush = activeBrush;
+                GeoStatusDot.Fill = activeBrush;
+                GeoStatusChipText.Text = st.ActiveUpstream is not null
+                    ? $"{st.ActiveUpstream.Country} · {st.ActiveUpstream.LatencyMs} мс"
+                    : $"Активен · :{st.LocalPort}";
+                GeoStatusChipText.Foreground = activeBrush;
+                GeoProxySubText.Text = $"Узел: {st.ActiveUpstream?.DisplayAddress ?? "—"} · Живых в пуле: {st.HealthyPoolCount} · Запросов: {st.TotalRequests} · {TgWsProxyService.FormatBytes(st.BytesTransferred)}";
+                break;
+
+            case GeoProxyState.Searching:
+                GeoSwitchHalo.Stroke = warnBrush;
+                GeoSwitchGlyph.Stroke = warnBrush;
+                GeoProxyCard.BorderBrush = borderBrush;
+                GeoStatusDot.Fill = warnBrush;
+                GeoStatusChipText.Text = "Поиск узла…";
+                GeoStatusChipText.Foreground = warnBrush;
+                GeoProxySubText.Text = st.StatusText;
+                break;
+
+            case GeoProxyState.Faulted:
+                GeoSwitchHalo.Stroke = dangerBrush;
+                GeoSwitchGlyph.Stroke = dangerBrush;
+                GeoProxyCard.BorderBrush = dangerBrush;
+                GeoStatusDot.Fill = dangerBrush;
+                GeoStatusChipText.Text = "Ошибка";
+                GeoStatusChipText.Foreground = dangerBrush;
+                GeoProxySubText.Text = st.LastError ?? st.StatusText;
+                break;
+
+            default:
+                GeoSwitchHalo.Stroke = roseBrush;
+                GeoSwitchGlyph.Stroke = roseBrush;
+                GeoProxyCard.BorderBrush = borderBrush;
+                GeoStatusDot.Fill = mutedBrush;
+                GeoStatusChipText.Text = $"Выключен · :{_controller.Settings.GeoProxy.LocalPort}";
+                GeoStatusChipText.Foreground = secondaryBrush;
+                GeoProxySubText.Text = "Новые видео и рекомендации TikTok прямо в вашем браузере — игры, Discord и YouTube остаются напрямую без VPN";
+                break;
+        }
+    }
 
     private async void OnAutoFixWizardClick(object sender, RoutedEventArgs e)
     {

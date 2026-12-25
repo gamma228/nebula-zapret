@@ -186,6 +186,7 @@ public partial class SystemView : System.Windows.Controls.UserControl
         UpdateStatusText.Text = $"Применяю {staged.Release.TagName} и перезапускаю Nebula (~1 сек)…";
 
         // Останавливаем движки ТОЛЬКО в последнюю долю секунды перед подменой файлов!
+        await _controller.GeoProxy.StopAsync();
         await _controller.TgProxy.StopAsync();
         await _controller.Engine.StopAsync();
 

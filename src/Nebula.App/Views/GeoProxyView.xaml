@@ -1,0 +1,175 @@
+<UserControl x:Class="Nebula.App.Views.GeoProxyView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,16">
+            <!-- Header -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                    <TextBlock Text="TikTok / Гео-обход (Split-Tunnel)" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock Text="Новые видео и рекомендации прямо в вашем обычном браузере с аккаунтом — через зарубежный узел идут ТОЛЬКО выбранные сайты, игры и Discord остаются напрямую"
+                               Style="{StaticResource PageSubtitleStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Открыть TikTok" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnOpenTikTokClick" ToolTip="Открыть https://www.tiktok.com в вашем обычном браузере" />
+                    <Button x:Name="ToggleGeoBtn" Content="Включить TikTok-обход" Style="{StaticResource PrimaryButton}" Click="OnToggleGeoClick" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Live Status & Quick Actions Card -->
+            <Border x:Name="StatusCard" Style="{StaticResource CardStyle}" Padding="18" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StatusTitleText" Text="Остановлен" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                        <TextBlock x:Name="StatusDetailText"
+                                   Text="Нажмите «Включить TikTok-обход»: Nebula сама найдёт быстрый зарубежный узел, настроит точечный PAC для браузера и откроет свежую ленту."
+                                   FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="MetricsText"
+                                   Text="PAC: выкл · Пул узлов: 0 · Запросов: 0 · Трафик: 0 Б"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                                   Foreground="{DynamicResource InkMutedBrush}" Margin="0,6,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="HuntBtn" Content="Найти быстрые узлы" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnHuntNodesClick" />
+                        <Button Content="Без RU-кук (Инкогнито)" Style="{StaticResource SecondaryButton}" Click="OnOpenIncognitoClick" ToolTip="Открыть TikTok в окне Инкогнито, если браузер запомнил старые RU-куки" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Tip banner for existing logged-in browser -->
+            <Border Style="{StaticResource SubCardStyle}" Padding="12,10" Margin="0,0,0,14">
+                <TextBlock Text="Совет для обычного браузера с аккаунтом: после включения просто обновите вкладку TikTok (Ctrl+F5). Если старые RU-куки всё ещё держат ленту 2022 года — нажмите значок замка в адресной строке tiktok.com → «Файлы cookie» → очистить, и войдите снова при включённом обходе."
+                           FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+            </Border>
+
+            <!-- Two-column layout: Left = Services & Options, Right = Live Nodes & Custom Proxies -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Column: Geo Service Packs + Options -->
+                <StackPanel Grid.Column="0">
+                    <Border Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Какие сайты пускать через зарубежный узел" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+                            <TextBlock Text="Всё остальное (YouTube, Discord, Roblox, Steam, игры и банки) идёт 100% напрямую (DIRECT)" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,12" TextWrapping="Wrap" />
+
+                            <StackPanel x:Name="GeoPacksPanel" />
+
+                            <TextBlock Text="Свои дополнительные домены (по одному на строку)" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,8,0,6" />
+                            <TextBox x:Name="CustomDomainsBox"
+                                     Style="{StaticResource NebulaEditorBox}"
+                                     Height="68"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource CardStyle}" Padding="16">
+                        <StackPanel>
+                            <TextBlock Text="Параметры Split-Tunnel и PAC" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="Авто-настройка браузеров (Windows PAC)" FontSize="13" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Chrome, Edge, Яндекс, Opera и Brave подхватывают обход автоматически за 1 сек (при выключении всё возвращается назад)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="AutoPacToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="Авто-поиск бесплатных зарубежных узлов" FontSize="13" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Автоматически подбирает живые узлы (DE, NL, PL, FR, GB, US) с реальной проверкой до www.tiktok.com и автопереключением при сбое" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="AutoHuntToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="Турбо-CDN (видео TikTok напрямую)" FontSize="13" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Через прокси идут только страницы/API рекомендаций, а тяжёлое видео — напрямую. Выключите, если ролики не воспроизводятся" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox x:Name="TurboCdnToggle" Grid.Column="1" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="Запускать автоматически вместе с Nebula" FontSize="13" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                    <TextBlock Text="Локальный порт PAC-прокси (по умолчанию 10808)" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBox x:Name="PortBox" Style="{StaticResource NebulaTextBox}" Width="74" Margin="0,0,10,0" />
+                                    <CheckBox x:Name="AutoStartGeoToggle" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Button Content="Сохранить и применить" Style="{StaticResource PrimaryButton}" Click="OnSaveAndApplyClick" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Right Column: Custom Proxies + Live Verified Pool -->
+                <StackPanel Grid.Column="2">
+                    <Border Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Свои зарубежные прокси (опционально, приоритет #1)" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+                            <TextBlock Text="Если есть свой SOCKS5 / HTTP / HTTPS прокси (например, от VPS или провайдера) — вставьте по одному на строку. Формат: socks5://user:pass@ip:port или http://ip:port" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                            <TextBox x:Name="CustomUpstreamsBox"
+                                     Style="{StaticResource NebulaEditorBox}"
+                                     FontFamily="{StaticResource MonoFont}"
+                                     FontSize="11.5"
+                                     Height="92"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource CardStyle}" Padding="16">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Проверенные зарубежные узлы (живой пул)" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+                                <Button Content="Копировать PAC URL" Style="{StaticResource SecondaryButton}" Padding="8,4" HorizontalAlignment="Right" Click="OnCopyPacUrlClick" ToolTip="Для ручной настройки в Firefox (Настройки сети -> URL автоматической настройки прокси)" />
+                            </Grid>
+                            <TextBlock x:Name="PoolEmptyHint"
+                                       Text="Нажмите «Включить TikTok-обход» или «Найти быстрые узлы», чтобы Nebula проверила зарубежные узлы до www.tiktok.com."
+                                       FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                            <StackPanel x:Name="NodesPoolPanel" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -52,6 +52,23 @@
 
                     <!-- Status Pills + Window Buttons -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Border x:Name="GeoTitleStatusPill"
+                                Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="10,4"
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Center"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnGeoStatusPillClick"
+                                ToolTip="Открыть TikTok / Гео-обход">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="GeoTitleStatusDot" Width="7" Height="7" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="GeoTitleStatusText" Text="TikTok: Выкл" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
                         <Border x:Name="TgTitleStatusPill"
                                 Background="{DynamicResource SurfaceBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}"
@@ -167,6 +184,11 @@
                                              Style="{StaticResource NavItemStyle}"
                                              Tag="M 2 8 L 14 2 L 12 14 L 8 10 L 5.5 13 L 6 9.5 L 12 4.5 L 5 8.5 Z"
                                              Checked="OnNavChecked" />
+                                <RadioButton x:Name="NavGeo"
+                                             Content="TikTok / Гео-обход"
+                                             Style="{StaticResource NavItemStyle}"
+                                             Tag="M 10 2 L 10 10.5 A 3 3 0 1 1 7.5 7.6 M 10 4.5 C 11.5 5.8 13 6 14 6"
+                                             Checked="OnNavChecked" />
 
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="8,12,8,12" />
 
@@ -201,7 +223,7 @@
                                 <TextBlock x:Name="RailStrategyName" Text="Умный оркестратор" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,6" />
                                 <Grid>
                                     <TextBlock x:Name="RailUptimeText" Text="00:00:00" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" />
-                                    <TextBlock Text="v3.0" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Right" />
+                                    <TextBlock x:Name="RailVersionText" Text="v3.6" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Right" />
                                 </Grid>
                             </StackPanel>
                         </Border>

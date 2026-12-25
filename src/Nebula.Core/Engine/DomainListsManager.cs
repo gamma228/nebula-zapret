@@ -59,6 +59,10 @@ public sealed class DomainListsManager
         ]),
         new("telegram", "Telegram Web", "Веб-клиент и ссылки t.me", [
             "telegram.org", "t.me", "web.telegram.org", "telegram.me"
+        ]),
+        new("tiktok", "TikTok (DPI + CDN)", "Домены TikTok и видео CDN (для снятия DPI-торможения провайдера)", [
+            "tiktok.com", "tiktokv.com", "tiktokcdn.com", "tiktokcdn-eu.com", "tiktokcdn-us.com",
+            "byteoversea.com", "ttwstatic.com", "ibytedtos.com", "ibyteimg.com", "muscdn.com", "musical.ly"
         ])
     ];
 

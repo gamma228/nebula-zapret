@@ -264,6 +264,58 @@
                 </Grid>
             </Border>
 
+            <!-- Third Main Switch: TikTok / Geo-Unblock Split-Tunnel -->
+            <Border x:Name="GeoProxyCard" Style="{StaticResource CardStyle}" Padding="18,14" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- TikTok / Geo Emblem -->
+                    <Grid Grid.Column="0" Width="46" Height="46" Margin="0,0,14,0" VerticalAlignment="Center">
+                        <Ellipse x:Name="GeoSwitchHalo" Fill="#2A162B" Stroke="#F43F5E" StrokeThickness="1.6" />
+                        <Path x:Name="GeoSwitchGlyph"
+                              Data="M 11 2 L 11 13 A 3.6 3.6 0 1 1 8 9.5 M 11 5.5 C 13 7 15 7.5 16.5 7.5"
+                              Stroke="#F43F5E"
+                              StrokeThickness="1.8"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Width="20" Height="20"
+                              Stretch="Uniform"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- Title + Live Status -->
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="TikTok / Гео-обход (Split-Tunnel)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                            <Border x:Name="GeoStatusChip" Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="GeoStatusDot" Width="6" Height="6" Fill="{DynamicResource InkMutedBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="GeoStatusChipText" Text="Выключен" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock x:Name="GeoProxySubText"
+                                   Text="Новые видео и рекомендации TikTok прямо в вашем браузере — игры, Discord и YouTube остаются напрямую без VPN"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource InkSecondaryBrush}"
+                                   Margin="0,3,0,0"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <!-- Quick Actions + Third Independent Toggle Switch -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Открыть TikTok" Style="{StaticResource SecondaryButton}" Padding="11,6" Margin="0,0,8,0" Click="OnOpenTikTokQuickClick" />
+                        <Button Content="Настроить" Style="{StaticResource SecondaryButton}" Padding="10,6" Margin="0,0,14,0" Click="OnOpenGeoPageClick" />
+                        <CheckBox x:Name="GeoProxyToggle" Style="{StaticResource NebulaToggle}" VerticalAlignment="Center" Click="OnGeoProxyToggled" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
             <!-- One-Click Scenario Profiles -->
             <Border Style="{StaticResource CardStyle}" Padding="16,14" Margin="0,0,0,14">
                 <StackPanel>
