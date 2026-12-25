@@ -258,10 +258,15 @@ public sealed class UpdateService
             onProgress?.Invoke(new UpdateProgress(100, release.AssetSize, release.AssetSize, 0, $"Обновление {release.TagName} скачано и проверено (SHA-256 OK)."));
             return (true, staged, $"Обновление {release.TagName} готово к установке (SHA-256 OK).");
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             TryDeleteDirectory(workDir);
             return (false, null, "Скачивание обновления отменено.");
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteDirectory(workDir);
+            return (false, null, "Таймаут соединения с сервером GitHub (превышено время ожидания). Попробуйте нажать «Скачать обновление» ещё раз.");
         }
         catch (Exception ex)
         {
@@ -376,102 +381,128 @@ public sealed class UpdateService
         using var http = CreateHttpClient(TimeSpan.FromMinutes(10), forGitHubApi: false);
         var sw = Stopwatch.StartNew();
 
-        // Пробный запрос Range: bytes=0-0 — одновременно резолвит GitHub-редирект и проверяет поддержку Range (206)
-        using var probeReq = new HttpRequestMessage(HttpMethod.Get, url);
-        probeReq.Headers.Range = new RangeHeaderValue(0, 0);
-
-        using var probeResp = await http.SendAsync(probeReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        probeResp.EnsureSuccessStatusCode();
-
-        var finalUri = probeResp.RequestMessage?.RequestUri ?? new Uri(url);
-        long totalSize = probeResp.Content.Headers.ContentRange?.Length
-            ?? probeResp.Content.Headers.ContentLength
-            ?? knownSize;
-
-        int streams = Math.Clamp(parallelStreams, 1, 6);
-        bool canParallel = probeResp.StatusCode == HttpStatusCode.PartialContent
-            && totalSize >= 256 * 1024
-            && streams > 1;
-
-        if (!canParallel)
-        {
-            // Фоллбэк: если сервер вернул 200 OK целиком — качаем прямо из этого ответа, иначе делаем обычный GET
-            if (probeResp.StatusCode == HttpStatusCode.OK)
-            {
-                await StreamResponseToFileAsync(probeResp, destinationPath, totalSize, displayName, sw, onProgress, ct).ConfigureAwait(false);
-                return;
-            }
-
-            using var fullResp = await http.GetAsync(finalUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            fullResp.EnsureSuccessStatusCode();
-            long fullLen = fullResp.Content.Headers.ContentLength ?? totalSize;
-            await StreamResponseToFileAsync(fullResp, destinationPath, fullLen, displayName, sw, onProgress, ct).ConfigureAwait(false);
-            return;
-        }
-
-        // Закрываем пробный 1-байтный ответ и запускаем N параллельных Range-потоков прямо в предаллоцированный файл!
-        probeResp.Dispose();
-
-        using SafeFileHandle fileHandle = File.OpenHandle(
-            destinationPath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            FileOptions.Asynchronous,
-            preallocationSize: totalSize);
-        RandomAccess.SetLength(fileHandle, totalSize);
-
-        long downloaded = 0;
-        long chunkSize = (totalSize + streams - 1) / streams;
-        using var reportCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
-        // Фоновый репортер прогресса каждые 200 мс (без перегрузки UI-потока!)
-        var progressTask = Task.Run(async () =>
+        // Пробный запрос Range: bytes=0-0 с автоповторами (до 4 попыток на случай первого DPI RST / смены рецепта оркестратора!)
+        HttpResponseMessage? probeResp = null;
+        for (int attempt = 0; attempt < 4; attempt++)
         {
             try
             {
-                while (!reportCts.Token.IsCancellationRequested)
-                {
-                    await Task.Delay(200, reportCts.Token).ConfigureAwait(false);
-                    EmitDownloadProgress(Interlocked.Read(ref downloaded), totalSize, displayName, sw, streams, onProgress);
-                }
-            }
-            catch (OperationCanceledException) { }
-        }, CancellationToken.None);
+                using var probeReq = new HttpRequestMessage(HttpMethod.Get, url);
+                probeReq.Headers.Range = new RangeHeaderValue(0, 0);
+                using var probeTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                probeTimeoutCts.CancelAfter(TimeSpan.FromSeconds(18));
 
-        try
-        {
-            var chunkTasks = new Task[streams];
-            for (int i = 0; i < streams; i++)
+                probeResp = await http.SendAsync(probeReq, HttpCompletionOption.ResponseHeadersRead, probeTimeoutCts.Token).ConfigureAwait(false);
+                probeResp.EnsureSuccessStatusCode();
+                break;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                long start = i * chunkSize;
-                long end = Math.Min(totalSize - 1, start + chunkSize - 1);
-                if (start > end)
+                throw;
+            }
+            catch when (attempt < 3)
+            {
+                probeResp?.Dispose();
+                probeResp = null;
+                onProgress?.Invoke(new UpdateProgress(0, 0, knownSize, 0, $"Переподключаюсь к GitHub (попытка {attempt + 2}/4)…"));
+                await Task.Delay(450 * (attempt + 1), ct).ConfigureAwait(false);
+            }
+        }
+
+        if (probeResp is null)
+            throw new IOException("Не удалось подключиться к серверу загрузки GitHub после 4 попыток.");
+
+        using (probeResp)
+        {
+            var finalUri = probeResp.RequestMessage?.RequestUri ?? new Uri(url);
+            long totalSize = probeResp.Content.Headers.ContentRange?.Length
+                ?? probeResp.Content.Headers.ContentLength
+                ?? knownSize;
+
+            int streams = Math.Clamp(parallelStreams, 1, 6);
+            bool canParallel = probeResp.StatusCode == HttpStatusCode.PartialContent
+                && totalSize >= 256 * 1024
+                && streams > 1;
+
+            if (!canParallel)
+            {
+                if (probeResp.StatusCode == HttpStatusCode.OK)
                 {
-                    chunkTasks[i] = Task.CompletedTask;
-                    continue;
+                    await StreamResponseToFileAsync(probeResp, destinationPath, totalSize, displayName, sw, onProgress, ct).ConfigureAwait(false);
+                    return;
                 }
 
-                chunkTasks[i] = DownloadChunkWithRetryAsync(
-                    http, finalUri, fileHandle, start, end,
-                    n => Interlocked.Add(ref downloaded, n),
-                    ct);
+                using var fullResp = await http.GetAsync(finalUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                fullResp.EnsureSuccessStatusCode();
+                long fullLen = fullResp.Content.Headers.ContentLength ?? totalSize;
+                await StreamResponseToFileAsync(fullResp, destinationPath, fullLen, displayName, sw, onProgress, ct).ConfigureAwait(false);
+                return;
             }
 
-            await Task.WhenAll(chunkTasks).ConfigureAwait(false);
-        }
-        finally
-        {
-            reportCts.Cancel();
-            await progressTask.ConfigureAwait(false);
-        }
+            // Закрываем пробный 1-байтный ответ и запускаем N параллельных Range-потоков прямо в предаллоцированный файл!
+            probeResp.Dispose();
 
-        EmitDownloadProgress(totalSize, totalSize, displayName, sw, streams, onProgress);
+            using SafeFileHandle fileHandle = File.OpenHandle(
+                destinationPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                FileOptions.Asynchronous,
+                preallocationSize: totalSize);
+            RandomAccess.SetLength(fileHandle, totalSize);
+
+            long downloaded = 0;
+            long chunkSize = (totalSize + streams - 1) / streams;
+            using var reportCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+            var progressTask = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!reportCts.Token.IsCancellationRequested)
+                    {
+                        await Task.Delay(200, reportCts.Token).ConfigureAwait(false);
+                        EmitDownloadProgress(Interlocked.Read(ref downloaded), totalSize, displayName, sw, streams, onProgress);
+                    }
+                }
+                catch (OperationCanceledException) { }
+            }, CancellationToken.None);
+
+            try
+            {
+                var chunkTasks = new Task[streams];
+                for (int i = 0; i < streams; i++)
+                {
+                    long start = i * chunkSize;
+                    long end = Math.Min(totalSize - 1, start + chunkSize - 1);
+                    if (start > end)
+                    {
+                        chunkTasks[i] = Task.CompletedTask;
+                        continue;
+                    }
+
+                    chunkTasks[i] = DownloadChunkWithRetryAsync(
+                        http, finalUri, new Uri(url), fileHandle, start, end,
+                        n => Interlocked.Add(ref downloaded, n),
+                        ct);
+                }
+
+                await Task.WhenAll(chunkTasks).ConfigureAwait(false);
+            }
+            finally
+            {
+                reportCts.Cancel();
+                await progressTask.ConfigureAwait(false);
+            }
+
+            EmitDownloadProgress(totalSize, totalSize, displayName, sw, streams, onProgress);
+        }
     }
 
     private static async Task DownloadChunkWithRetryAsync(
         HttpClient http,
-        Uri uri,
+        Uri directUri,
+        Uri fallbackOriginUri,
         SafeFileHandle fileHandle,
         long rangeStart,
         long rangeEnd,
@@ -482,14 +513,19 @@ public sealed class UpdateService
         var buffer = ArrayPool<byte>.Shared.Rent(131072);
         try
         {
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 5; attempt++)
             {
                 try
                 {
-                    using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+                    // Если прямой SAS-URL сбросился — с 3-й попытки пробуем заново через исходный URL релиза
+                    var reqUri = attempt < 3 ? directUri : fallbackOriginUri;
+                    using var req = new HttpRequestMessage(HttpMethod.Get, reqUri);
                     req.Headers.Range = new RangeHeaderValue(currentOffset, rangeEnd);
 
-                    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    headerCts.CancelAfter(TimeSpan.FromSeconds(20));
+
+                    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headerCts.Token).ConfigureAwait(false);
                     if (resp.StatusCode != HttpStatusCode.PartialContent && resp.StatusCode != HttpStatusCode.OK)
                         resp.EnsureSuccessStatusCode();
 
@@ -497,7 +533,10 @@ public sealed class UpdateService
                     while (currentOffset <= rangeEnd)
                     {
                         int toRead = (int)Math.Min(buffer.Length, rangeEnd - currentOffset + 1);
-                        int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                        using var readStallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        readStallCts.CancelAfter(TimeSpan.FromSeconds(25));
+
+                        int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), readStallCts.Token).ConfigureAwait(false);
                         if (read == 0)
                             break;
 
@@ -509,11 +548,11 @@ public sealed class UpdateService
                     if (currentOffset > rangeEnd)
                         return;
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
-                catch when (attempt < 2)
+                catch when (attempt < 4)
                 {
                     await Task.Delay(500 * (attempt + 1), ct).ConfigureAwait(false);
                 }
@@ -586,8 +625,8 @@ public sealed class UpdateService
         string streamHint = streams > 1 ? $" · {streams} потока" : "";
 
         string text = total > 0
-            ? $"Скачиваю {displayName}: {(int)Math.Round(downloaded * 100.0 / total)}% ({dlMb:0.1} / {totalMb:0.1} МБ · {speedMb:0.1} МБ/с{streamHint}) — обход DPI работает"
-            : $"Скачиваю {displayName}: {dlMb:0.1} МБ ({speedMb:0.1} МБ/с) — обход DPI работает";
+            ? $"Скачиваю {displayName}: {(int)Math.Round(downloaded * 100.0 / total)}% ({dlMb:F1} / {totalMb:F1} МБ · {speedMb:F1} МБ/с{streamHint}) — обход DPI работает"
+            : $"Скачиваю {displayName}: {dlMb:F1} МБ ({speedMb:F1} МБ/с) — обход DPI работает";
 
         onProgress(new UpdateProgress(pct, downloaded, total, speed, text));
     }
