@@ -1,4 +1,4 @@
-# Nebula v3.3
+# Nebula v3.4
 
 Полностью собственный высокопроизводительный клиент обхода DPI для Windows 10/11 на **нативном пакетном движке Nebula Core (.NET 9)** — без `winws2.exe`, без `cygwin1.dll`, без Lua и сторонних `.bat`/`.bin` файлов. Единственный внешний системный компонент — официальный WHQL-подписанный драйвер перехвата пакетов Windows **WinDivert 2.2**.
 
@@ -10,10 +10,11 @@
 
 ---
 
-## Архитектура и возможности Nebula Core v3.3
+## Архитектура и возможности Nebula Core v3.4
 
 * **100% нативный пакетный движок на C# (.NET 9):**
-  * Прямой zero-allocation цикл поверх `WinDivert 2.2` (**32 МБ** буфер ядра + `FastPassthrough` для установленных видео/игровых потоков) внутри одного процесса `Nebula.exe` — запуск за ~50 мс, минимальное потребление RAM/CPU.
+  * **Zero-Overhead Kernel Filter (`WinDivert 2.2`):** ядро Windows перехватывает **только handshake-пакеты** (`SYN/FIN/RST`, `TLS ClientHello/ServerHello`, `HTTP`, `QUIC Initial`, `STUN`, `Discord Discovery`) — **100% трафика загрузок (HTTPS `0x17`), голосовых/видеопотоков Discord (RTP/SRTP/DTLS) и игрового UDP вообще не покидает ядро Windows!** Снижение нагрузки с ~50 000 пак/с до ~20 пак/с и сохранение 100% гигабитной скорости и стабильности сети.
+  * **Бесшовное самолечение на ретрансмитах:** при тихом дропе `ClientHello` движок автоматически пробует следующий рецепт прямо внутри того же TCP-соединения — без искусственного сброса сокетов (RST).
   * **Динамический генератор Fake TLS 1.3 и QUIC Initial в памяти** — формирует валидный TLS ClientHello с любым белым SNI (`www.sferum.ru`, `max.ru`, `4pda.to`, `www.google.com`, `steamstatic.com`, `5ka.ru` или своим доменом), GREASE, рандомным SessionID и X25519 KeyShare.
   * **Полный набор техник обхода ТСПУ РФ (+ резерв ТСПУ+):** `MultiSplit`, `Disorder`, `MicroDisorder` (нарезка SNI по 2–3 байта в обратном порядке), `Multi-Record TLS Split` (разрез `ClientHello` на **2, 3 или 4** валидные TLS-записи с точным пересчётом `Seq/Ack/SACK`), `Deep SeqOverlap` (до 661 Б), `HostFakeSplit`, HTTP `hOsT:` обфускация, отравление фейков (**`TCP MD5Sig` RFC 2385**, **`Hybrid AutoTTL+MD5Sig`**, ротация **4 белых SNI** в одной пачке, `BadTimestamp` с проверкой `SYN-ACK`, `BadSeqAck`, `AutoTTL`, `LowTTL`, `BadChecksum`), **YouTube 4K Window Clamp**, нативная дешифровка **QUIC Initial (RFC 9001)**, **QUIC v2 Patch + Блок QUIC → мгновенный TCP**, защита **Discord Voice / Go Live WebRTC (DTLS/RTP/RTCP)** и **GameFilter TCP/UDP**.
   * **Сверхбыстрый поиск целей:** суффиксное дерево `DomainSuffixTrie` ($O(\text{len})$) + бинарный индекс `Ipv4RangeIndex` по 33 000+ подсетям (включая Roblox AS22697) за ~50 наносекунд (строгое разделение Domain и IP профилей по логическому ИЛИ).

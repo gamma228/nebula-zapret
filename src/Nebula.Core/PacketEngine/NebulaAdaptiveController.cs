@@ -197,6 +197,8 @@ public sealed class NebulaAdaptiveController
         return fresh;
     }
 
+    public int RecipeCount => _recipes.Count;
+
     public NativeDesyncRecipe GetRecipeByIndex(int index) =>
         _recipes[Math.Clamp(index, 0, _recipes.Count - 1)];
 
@@ -304,26 +306,35 @@ public sealed class NebulaAdaptiveController
             if (payload.Length >= 5 && payload[0] == 0x17 && payload[1] == 0x03)
                 flow.SawServerAppData = true;
 
-            // 3. Входящий HTTP-редирект на страницу-заглушку провайдера
+            // 3. Входящий HTTP-редирект на страницу-заглушку провайдера (или успешный HTTP-ответ)
             if (parsed.PayloadLength >= 12)
             {
                 var l7 = PacketParser.InspectL7(L4Protocol.Tcp, payload);
-                if (l7.Kind == L7PayloadKind.HttpResponse && l7.HttpStatusCode is 301 or 302 or 307
-                    && !string.IsNullOrWhiteSpace(l7.HttpLocation)
-                    && !string.IsNullOrWhiteSpace(flow.RawHost)
-                    && !l7.HttpLocation.Contains(flow.RawHost, StringComparison.OrdinalIgnoreCase))
+                if (l7.Kind == L7PayloadKind.HttpResponse)
                 {
-                    flow.OutcomeRecorded = true;
-                    Interlocked.Increment(ref _redirectsDetected);
-                    RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, $"DPI HTTP {l7.HttpStatusCode} редирект");
-                    return;
+                    if (l7.HttpStatusCode is 301 or 302 or 307
+                        && !string.IsNullOrWhiteSpace(l7.HttpLocation)
+                        && !string.IsNullOrWhiteSpace(flow.RawHost)
+                        && !l7.HttpLocation.Contains(flow.RawHost, StringComparison.OrdinalIgnoreCase))
+                    {
+                        flow.OutcomeRecorded = true;
+                        Interlocked.Increment(ref _redirectsDetected);
+                        RecordFailure(flow.HostKey, flow.AppliedRecipeIndex, $"DPI HTTP {l7.HttpStatusCode} редирект");
+                        return;
+                    }
+
+                    if (l7.HttpStatusCode is >= 200 and < 500)
+                    {
+                        flow.OutcomeRecorded = true;
+                        RecordSuccess(flow.HostKey, flow.AppliedRecipeIndex);
+                        return;
+                    }
                 }
             }
 
-            // 4. Сервер прислал валидный TLS ServerHello + данные (или >= 3072 Б полезной нагрузки) -> рецепт работает!
+            // 4. Валидный TLS ServerHello от реального сервера (без RST и Fatal Alert) уже доказывает пробив ТСПУ!
             flow.ServerPayloadBytes += parsed.PayloadLength;
-            bool tlsHandshakeSucceeded = flow.SawServerHello && (flow.SawServerAppData || flow.ServerPayloadBytes >= 1200);
-            if (tlsHandshakeSucceeded || flow.ServerPayloadBytes >= 3072)
+            if (flow.SawServerHello || flow.ServerPayloadBytes >= 3072)
             {
                 flow.OutcomeRecorded = true;
                 RecordSuccess(flow.HostKey, flow.AppliedRecipeIndex);

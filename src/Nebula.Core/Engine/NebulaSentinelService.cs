@@ -66,7 +66,9 @@ public sealed class NebulaSentinelService : IDisposable
             if (_secondaryRecoverAction is not null)
                 _ = RunSecondaryRecoveryAsync("восстановление сетевого подключения");
 
-            if (_userWantsRunning)
+            // НЕ перезапускаем уже живой и исправно работающий WinDivert-движок при случайных событиях Windows
+            // (DHCP-обновление, виртуальные адаптеры, Wi-Fi роуминг) — перезапуск рвал активные соединения!
+            if (_userWantsRunning && _engine.CurrentStatus.State != EngineState.Running)
                 _ = TriggerRecoveryAsync("восстановление сетевого подключения");
         }
     }

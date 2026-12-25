@@ -54,20 +54,20 @@ public sealed class OrchestratorBuilder
 
         new(
             "google-disorder",
-            "TLS Record Split + Fake Google + Disorder",
+            "Fake Google TLS + Disorder",
             "YouTube / ТСПУ+",
-            "Разрез ClientHello на 2 валидные TLS-записи прямо в SNI + Fake Google TLS + обратный порядок сегментов (Disorder).",
+            "Динамический Fake Google TLS 1.3 с проверкой Timestamps + обратный порядок сегментов (Disorder) + QUIC v2. Нулевой оверхед на загрузки.",
             RequiresTcpTimestamps: true,
             new NativeDesyncRecipe(
-                "google-disorder", "TLS Record Split + Fake Google + Disorder", "YouTube / ТСПУ+",
-                "TLS Record Split + Fake Google + Disorder.",
+                "google-disorder", "Fake Google TLS + Disorder", "YouTube / ТСПУ+",
+                "Fake Google TLS + Disorder.",
                 RequiresTcpTimestamps: true,
                 SendFakeStun: false, SendFakeZero4: false, SendFakeTls: true,
                 FakeTlsSni: "www.google.com", PoisonMode: FakePoisonMode.BadTimestamp,
                 FakeRepeats: 6, FakeTtl: 4,
                 SplitMode: TcpSplitMode.Disorder, SplitAtPos1: true, SplitAtMidSld: true, SplitAtSldEdges: false,
                 ZeroIpId: true, QuicFakeRepeats: 6, QuicUpgradeV2: true, QuicPadUdp: true,
-                SplitTlsRecord: true)),
+                SplitTlsRecord: false)),
 
         new(
             "md5sig-sferum",
@@ -288,7 +288,10 @@ public sealed class OrchestratorBuilder
             .Select(r => ApplyTuning(r.NativeRecipe, settings.Tuning))
             .ToList();
 
-        var filter = NebulaPacketSession.BuildWinDivertFilter(settings, needInboundForOrchestrator: true);
+        var filter = NebulaPacketSession.BuildWinDivertFilter(
+            settings,
+            needInboundForOrchestrator: true,
+            requiresFullTcpStream: tunedRecipes.Any(r => r.SplitTlsRecord));
         var sessionConfig = new NativeEngineSessionConfig(
             DisplayName: $"Умный оркестратор Nebula ({tunedRecipes.Count} рецептов)",
             WinDivertFilter: filter,

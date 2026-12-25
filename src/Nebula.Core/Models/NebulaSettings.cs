@@ -79,10 +79,10 @@ public sealed class OrchestratorSettings
     public int WindowSeconds { get; set; } = 60;
 
     /// <summary>Сколько TCP-ретрансмитов подряд считать тихим дропом DPI (retrans=N).</summary>
-    public int RetransThreshold { get; set; } = 2;
+    public int RetransThreshold { get; set; } = 3;
 
-    /// <summary>Посылать локальный RST при тихом дропе, чтобы браузер мгновенно повторил запрос по новой стратегии (reset).</summary>
-    public bool SendResetOnSilentDrop { get; set; } = true;
+    /// <summary>Посылать локальный RST при тихом дропе (по умолчанию выкл: Nebula бесшовно меняет рецепт прямо на ретрансмите без обрыва сокета).</summary>
+    public bool SendResetOnSilentDrop { get; set; } = false;
 
     /// <summary>Включить отдельную ротацию circular для UDP/QUIC (порт 443).</summary>
     public bool EnableUdpOrchestrator { get; set; } = true;
@@ -93,18 +93,18 @@ public sealed class OrchestratorSettings
     /// <summary>Включить подробный вывод (--debug=1) для живого монитора переключений оркестратора.</summary>
     public bool VerboseOrchestratorLog { get; set; } = true;
 
-    /// <summary>Упорядоченный список рецептов в кольце ротации circular.</summary>
+    /// <summary>Упорядоченный список рецептов в кольце ротации circular (все с нулевым сдвигом Seq для 100% скорости загрузок).</summary>
     public List<string> EnabledRecipes { get; set; } =
     [
         "alt11-sferum",
         "google-disorder",
         "md5sig-sferum",
+        "hybrid-ttl-md5-micro",
+        "multisni-autottl-split",
         "hostfakesplit",
         "youtube-zero4",
         "badseq-no-ts",
-        "white-sni-max",
-        "tlsrec3-md5-disorder",
-        "hybrid-ttl-md5-micro"
+        "white-sni-max"
     ];
 }
 
@@ -217,6 +217,8 @@ public sealed class TelegramProxySettings
 /// <summary>Сохраняемые настройки приложения Nebula.</summary>
 public sealed class NebulaSettings
 {
+    public const int CurrentSchemaVersion = 4;
+    public int ConfigSchemaVersion { get; set; } = CurrentSchemaVersion;
     public LaunchMode LaunchMode { get; set; } = LaunchMode.SmartOrchestrator;
     public string ActiveScenarioId { get; set; } = "universal";
     public string SelectedStrategyId { get; set; } = "nebula-universal-v14";
@@ -334,6 +336,23 @@ public sealed class SettingsStore
             loaded.TelegramProxy.EnsureValidDefaults();
             loaded.CustomStrategies ??= [];
             loaded.EnabledServicePacks ??= ["youtube", "discord", "cloudflare", "games", "social"];
+
+            // Одноразовая миграция старых конфигов v3.0-v3.3 -> v3.4 (zero-overhead kernel filter + без ложных RST)
+            if (loaded.ConfigSchemaVersion < NebulaSettings.CurrentSchemaVersion)
+            {
+                loaded.Orchestrator.SendResetOnSilentDrop = false;
+                if (loaded.Orchestrator.RetransThreshold < 3)
+                    loaded.Orchestrator.RetransThreshold = 3;
+                loaded.Orchestrator.EnabledRecipes.RemoveAll(r =>
+                    r.Equals("tlsrec3-md5-disorder", StringComparison.OrdinalIgnoreCase));
+                foreach (var rec in new[] { "md5sig-sferum", "hybrid-ttl-md5-micro", "multisni-autottl-split" })
+                {
+                    if (!loaded.Orchestrator.EnabledRecipes.Contains(rec, StringComparer.OrdinalIgnoreCase))
+                        loaded.Orchestrator.EnabledRecipes.Add(rec);
+                }
+                loaded.ConfigSchemaVersion = NebulaSettings.CurrentSchemaVersion;
+            }
+
             return loaded;
         }
         catch

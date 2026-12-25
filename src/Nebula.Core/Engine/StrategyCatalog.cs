@@ -134,8 +134,10 @@ public sealed class StrategyCatalog
         if (!string.IsNullOrWhiteSpace(settings.Tuning.ExtraArguments))
             recipes = recipes.Select(r => ApplyExtraDslOverrides(r, settings.Tuning.ExtraArguments)).ToList();
 
-        var filter = NebulaPacketSession.BuildWinDivertFilter(settings,
-            needInboundForOrchestrator: adaptive || recipes.Any(r => r.PoisonMode == FakePoisonMode.AutoTtl || r.SplitTlsRecord));
+        var filter = NebulaPacketSession.BuildWinDivertFilter(
+            settings,
+            needInboundForOrchestrator: adaptive || recipes.Any(r => r.PoisonMode == FakePoisonMode.AutoTtl || r.SplitTlsRecord),
+            requiresFullTcpStream: recipes.Any(r => r.SplitTlsRecord));
         var sessionConfig = new NativeEngineSessionConfig(
             DisplayName: strategy.Name,
             WinDivertFilter: filter,
@@ -314,12 +316,12 @@ public sealed class StrategyCatalog
             {
                 Id = "nebula-smart-circular",
                 Name = "Nebula Auto-Pilot (Умный оркестратор)",
-                Description = "Самообучающееся кольцо из 9 нативных рецептов на C# (включая 3× TLS Split, Hybrid AutoTTL+MD5Sig и MicroDisorder) + Global Winner Memory + 42 CDN-семейства.",
+                Description = "Самообучающееся zero-overhead кольцо из 9 нативных рецептов на C# (Sferum, Google, MD5Sig, Hybrid AutoTTL+MD5, MicroDisorder, Multi-SNI) + 100% скорость загрузок.",
                 Category = "Умные",
-                RawArguments = "adaptive=true recipes=alt11-sferum,google-disorder,md5sig-sferum,hostfakesplit,youtube-zero4,badseq-no-ts,white-sni-max,tlsrec3-md5-disorder,hybrid-ttl-md5-micro",
+                RawArguments = "adaptive=true recipes=alt11-sferum,google-disorder,md5sig-sferum,hybrid-ttl-md5-micro,multisni-autottl-split,hostfakesplit,youtube-zero4,badseq-no-ts,white-sni-max",
                 IsRecommended = true, IsSmartOrchestrator = true, UsesTcpTimestamps = true, SortOrder = 1
             },
-            [r["alt11-sferum"], r["google-disorder"], r["md5sig-sferum"], r["hostfakesplit"], r["youtube-zero4"], r["badseq-no-ts"], r["white-sni-max"], r["tlsrec3-md5-disorder"], r["hybrid-ttl-md5-micro"]]),
+            [r["alt11-sferum"], r["google-disorder"], r["md5sig-sferum"], r["hybrid-ttl-md5-micro"], r["multisni-autottl-split"], r["hostfakesplit"], r["youtube-zero4"], r["badseq-no-ts"], r["white-sni-max"]]),
 
             // 2. Auto-Pilot Lite
             new(new StrategyInfo

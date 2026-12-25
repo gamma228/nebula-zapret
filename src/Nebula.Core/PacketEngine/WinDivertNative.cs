@@ -121,6 +121,7 @@ public static unsafe class WinDivertNative
     private static delegate* unmanaged[Stdcall]<IntPtr, int, int> _shutdown;
     private static delegate* unmanaged[Stdcall]<IntPtr, int> _close;
     private static delegate* unmanaged[Stdcall]<byte*, uint, WinDivertAddress*, ulong, int> _calcChecksums;
+    private static delegate* unmanaged[Stdcall]<byte*, int, byte*, uint, byte**, uint*, int> _compileFilter;
 
     public static bool IsLoaded => _moduleHandle != IntPtr.Zero;
 
@@ -146,6 +147,7 @@ public static unsafe class WinDivertNative
             _shutdown = (delegate* unmanaged[Stdcall]<IntPtr, int, int>)NativeLibrary.GetExport(handle, "WinDivertShutdown");
             _close = (delegate* unmanaged[Stdcall]<IntPtr, int>)NativeLibrary.GetExport(handle, "WinDivertClose");
             _calcChecksums = (delegate* unmanaged[Stdcall]<byte*, uint, WinDivertAddress*, ulong, int>)NativeLibrary.GetExport(handle, "WinDivertHelperCalcChecksums");
+            _compileFilter = (delegate* unmanaged[Stdcall]<byte*, int, byte*, uint, byte**, uint*, int>)NativeLibrary.GetExport(handle, "WinDivertHelperCompileFilter");
             _moduleHandle = handle;
         }
     }
@@ -199,6 +201,28 @@ public static unsafe class WinDivertNative
         fixed (WinDivertAddress* pAddr = &addr)
         {
             return _calcChecksums(pBuf, (uint)packet.Length, pAddr, flags) != 0;
+        }
+    }
+
+    /// <summary>Проверяет корректность фильтра WinDivert 2.2 напрямую через WinDivertHelperCompileFilter (без прав администратора).</summary>
+    public static bool TryCompileFilter(string filter, out string? error, WinDivertLayer layer = WinDivertLayer.Network)
+    {
+        error = null;
+        var bytes = System.Text.Encoding.ASCII.GetBytes(filter + "\0");
+        var obj = new byte[8192];
+        byte* errPtr = null;
+        uint errPos = 0;
+
+        fixed (byte* pFilter = bytes)
+        fixed (byte* pObj = obj)
+        {
+            int ok = _compileFilter(pFilter, (int)layer, pObj, (uint)obj.Length, &errPtr, &errPos);
+            if (ok != 0)
+                return true;
+
+            var msg = errPtr != null ? Marshal.PtrToStringAnsi((IntPtr)errPtr) : "syntax error";
+            error = $"pos {errPos}: {msg}";
+            return false;
         }
     }
 }

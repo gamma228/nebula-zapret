@@ -113,7 +113,8 @@ internal static class Program
             Assert(fbFake.TcpSeq == unchecked(100000u - 10000u), "Unconfirmed BadTimestamp must safely fall back to BadSeqAck");
 
             // 5. TLS Record Split (2 valid TLS Handshake records split inside SNI + Seq/Ack delta = +5)
-            var tlsRecOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, disorderRecipe, out int tlsRecDelta);
+            var tls2Recipe = disorderRecipe with { SplitTlsRecord = true, TlsRecordSplitCount = 2 };
+            var tlsRecOut = PacketDesyncTransforms.BuildTcpDesyncPackets(rawPkt, in parsed, in l7, tls2Recipe, out int tlsRecDelta);
             Assert(tlsRecDelta == 5, $"Expected TLS Record Split seqDelta=+5, got {tlsRecDelta}");
             Assert(PacketDesyncTransforms.TrySplitTlsRecordInMiddleOfSni(clientHello, l7.HostOffsetInPayload, l7.HostLength, out var twoRecs, out int rec2Off),
                 "TLS Record Split failed");
@@ -321,6 +322,20 @@ internal static class Program
             Assert(compiled.SessionConfig.AdaptiveOrchestratorEnabled, "Orchestrator must be adaptive");
             Assert(compiled.SessionConfig.Recipes.Count == 9, $"Expected 9 default recipes, got {compiled.SessionConfig.Recipes.Count}");
             Assert(compiled.SessionConfig.WinDivertFilter.Contains("inbound and tcp"), "Orchestrator filter must capture inbound TCP for RST/redirect detection");
+            Assert(compiled.SessionConfig.WinDivertFilter.Contains("tcp.Payload[0] == 0x16"), "Default orchestrator must use zero-overhead kernel payload filter (bypassing 0x17 bulk downloads!)");
+
+            // Compile EVERY generated WinDivert filter directly inside WinDivert.dll (WinDivertHelperCompileFilter)
+            WinDivertNative.EnsureLoaded(paths.WinDivertDllPath);
+            Assert(WinDivertNative.TryCompileFilter(compiled.SessionConfig.WinDivertFilter, out var orchFilterErr),
+                $"Orchestrator WinDivert filter failed to compile: {orchFilterErr}");
+
+            var catalog = new StrategyCatalog(paths);
+            foreach (var preset in catalog.LoadAll())
+            {
+                var cp = catalog.Compile(preset, settings);
+                Assert(WinDivertNative.TryCompileFilter(cp.SessionConfig.WinDivertFilter, out var pErr),
+                    $"Preset '{preset.Name}' WinDivert filter failed to compile: {pErr}");
+            }
 
             // Verify zero legacy winws2/cygwin/Lua/bat bloat remains
             Assert(!File.Exists(Path.Combine(engineRoot, "bin", "winws2.exe")), "winws2.exe must be removed");
