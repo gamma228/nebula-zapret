@@ -77,11 +77,11 @@ public sealed class TgWsProxyService : IDisposable
     private const int SocketBufferSize = 512 * 1024;
     private static readonly TimeSpan WsPoolMaxAge = TimeSpan.FromSeconds(115);
     private static readonly TimeSpan CfTimeoutCooldown = TimeSpan.FromSeconds(30);
-    private static readonly int[] CfConnectTimeoutsSec = [3, 3, 5, 5, 10];
+    private static readonly double[] CfConnectTimeoutsSec = [2.5, 2.5, 4.0, 5.0, 8.0];
 
     private readonly Action<LogLevel, string, string> _log;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
-    private readonly CfH2MediaBridge _h2Media;
+    private CfH2MediaBridge? _h2Media;
 
     private CancellationTokenSource? _runCts;
     private TcpListener? _listener;
@@ -135,7 +135,6 @@ public sealed class TgWsProxyService : IDisposable
     public TgWsProxyService(Action<LogLevel, string, string>? logCallback = null)
     {
         _log = logCallback ?? ((_, _, _) => { });
-        _h2Media = new CfH2MediaBridge(_log);
     }
 
     public async Task<(bool Ok, string Message)> StartAsync(TelegramProxySettings settings, CancellationToken ct = default)
@@ -160,6 +159,7 @@ public sealed class TgWsProxyService : IDisposable
             var userCfDomains = MtProtoProtocol.ParseDomainList(settings.CfProxyCustomDomains);
             _cfBalancer.UpdateDomains(userCfDomains.Count > 0 ? userCfDomains : MtProtoProtocol.DefaultCfProxyDomains);
 
+            _h2Media = new CfH2MediaBridge(_log, OnCfTlsGloballyBlocked);
             ResetMetricsAndBackoffs();
             _state = TgProxyState.Starting;
             _lastError = null;
@@ -248,9 +248,12 @@ public sealed class TgWsProxyService : IDisposable
         if (_state != TgProxyState.Running || _runCts is null || _runCts.IsCancellationRequested)
             return;
 
-        _log(LogLevel.Info, "TG-Proxy", "Nebula Sentinel: перепрогрев WebSocket-пула после смены сети/сна.");
+        _log(LogLevel.Info, "TG-Proxy", "Nebula Sentinel: перепрогрев WebSocket-пула и HTTP/2-линий после смены сети/сна.");
         ClearWsPools();
-        _h2Media.ResetState();
+        var oldH2 = Interlocked.Exchange(ref _h2Media, new CfH2MediaBridge(_log, OnCfTlsGloballyBlocked));
+        try { oldH2?.Dispose(); } catch { }
+        Interlocked.Exchange(ref _cfTlsWins, 0);
+        Interlocked.Exchange(ref _cfPlainWins, 0);
         _cfCooldownUntil.Clear();
         _tcpRetryAfter.Clear();
         _tcpFailures.Clear();
@@ -285,8 +288,8 @@ public sealed class TgWsProxyService : IDisposable
             var directTask = ProbeSingleWsAsync(targetIp, domain, sni: null, secure: true, ct);
             var frontingTask = ProbeSingleWsAsync(targetIp, domain, sni: frontingSni, secure: true, ct);
             var cfTask = !string.IsNullOrEmpty(sampleCfDomain) && settings.EnableCfProxyFallback
-                ? ProbeSingleWsAsync($"kws{dc}.{sampleCfDomain}", $"kws{dc}.{sampleCfDomain}", sni: null, secure: !settings.DisableCfTls, ct)
-                : Task.FromResult<(bool Ok, long? Ms)>((false, null));
+                ? ProbeCfWsWithHttpFallbackAsync($"kws{dc}.{sampleCfDomain}", !settings.DisableCfTls, ct)
+                : Task.FromResult<(bool Ok, long? Ms, bool UsedTls)>((false, null, false));
 
             await Task.WhenAll(directTask, frontingTask, cfTask).ConfigureAwait(false);
 
@@ -302,7 +305,7 @@ public sealed class TgWsProxyService : IDisposable
             else if (direct.Ok)
                 best = $"Прямой WS ({direct.Ms} мс)";
             else if (cf.Ok)
-                best = $"CF Proxy ({cf.Ms} мс)";
+                best = cf.UsedTls ? $"CF Proxy TLS ({cf.Ms} мс)" : $"CF Proxy HTTP ({cf.Ms} мс)";
             else
                 best = "Недоступен (нужен CF Worker / DPI)";
 
@@ -323,12 +326,29 @@ public sealed class TgWsProxyService : IDisposable
         return results.OrderBy(r => r.DcId).ToArray();
     }
 
+    private static async Task<(bool Ok, long? Ms, bool UsedTls)> ProbeCfWsWithHttpFallbackAsync(
+        string host,
+        bool tryTlsFirst,
+        CancellationToken ct)
+    {
+        if (tryTlsFirst)
+        {
+            var tls = await ProbeSingleWsAsync(host, host, sni: null, secure: true, ct, timeoutSec: 2.5).ConfigureAwait(false);
+            if (tls.Ok)
+                return (true, tls.Ms, true);
+        }
+
+        var plain = await ProbeSingleWsAsync(host, host, sni: null, secure: false, ct, timeoutSec: 3.5).ConfigureAwait(false);
+        return (plain.Ok, plain.Ms, false);
+    }
+
     private static async Task<(bool Ok, long? Ms)> ProbeSingleWsAsync(
         string connectHost,
         string httpHost,
         string? sni,
         bool secure,
-        CancellationToken ct)
+        CancellationToken ct,
+        double timeoutSec = 4.5)
     {
         var sw = Stopwatch.StartNew();
         try
@@ -339,7 +359,7 @@ public sealed class TgWsProxyService : IDisposable
                 MtProtoProtocol.WsPath,
                 sni: sni,
                 secure: secure,
-                timeout: TimeSpan.FromSeconds(4.5),
+                timeout: TimeSpan.FromSeconds(timeoutSec),
                 ct: ct).ConfigureAwait(false);
             sw.Stop();
             return (true, sw.ElapsedMilliseconds);
@@ -348,6 +368,15 @@ public sealed class TgWsProxyService : IDisposable
         {
             return (false, null);
         }
+    }
+
+    private void OnCfTlsGloballyBlocked()
+    {
+        // Смещаем предпочтение в пользу быстрого CF Proxy HTTP:80, чтобы не тратить 2.5с на заблокированный TLS:443
+        long tls = Interlocked.Read(ref _cfTlsWins);
+        long plain = Interlocked.Read(ref _cfPlainWins);
+        if (plain <= tls)
+            Interlocked.Exchange(ref _cfPlainWins, tls + 1);
     }
 
     private async Task StopInternalAsync()
@@ -380,7 +409,8 @@ public sealed class TgWsProxyService : IDisposable
         }
 
         ClearWsPools();
-        try { _h2Media.Dispose(); } catch { }
+        var oldH2 = Interlocked.Exchange(ref _h2Media, null);
+        try { oldH2?.Dispose(); } catch { }
         try { _runCts?.Dispose(); } catch { }
         _runCts = null;
         _acceptLoopTask = null;
@@ -475,39 +505,89 @@ public sealed class TgWsProxyService : IDisposable
 
             string dcTag = $"DC{parsed.DcId}{(parsed.IsMedia ? "m" : "")}{(parsed.IsTestDc ? "t" : "")}";
 
-            // 0. Для МЕДИА (фото, гс, кружочки, видео, файлы) сразу пробуем нативный HTTP/2 Media-ускоритель через Cloudflare:
-            // обходит троттлинг 149.154.167.220 и блокировки DC1/DC3/DC5, мультиплексируя до 8 потоков одновременно!
-            if (parsed.IsMedia
-                && _activeSettings.EnableCfH2Media
-                && _activeSettings.EnableCfProxyFallback
-                && !_activeSettings.DisableCfTls
-                && !parsed.IsTestDc)
+            // Для МЕДИА (фото, гс, кружочки, видео, файлы) порядок:
+            //   1) Пользовательский CF Worker (если задан)
+            //   2) Нативный HTTP/2 Media-ускоритель v2 (Cloudflare /api с Replay/Poll-движком — обходит троттлинг 149.154.167.220 и работает на всех DC1–DC5)
+            //   3) CF Proxy WebSocket (/apiws, TLS 443 + авто-переход на HTTP 80)
+            //   4) Прямой Fronting/Direct WS (если CF отключён или недоступен) -> Direct TCP
+            if (parsed.IsMedia)
             {
-                var h2Domain = await _h2Media.AcquireReadyDomainAsync(
-                    parsed.DcId, _cfBalancer.GetCandidateDomains(parsed.DcId), ct).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(h2Domain))
-                {
-                    _cfBalancer.PinDomainForDc(parsed.DcId, h2Domain);
-                    Interlocked.Increment(ref _h2MediaConnections);
-                    Interlocked.Increment(ref _cfProxyConnections);
-                    _lastRouteSummary = $"{dcTag} → HTTP/2 Media ({h2Domain})";
-                    EmitStatus();
+                bool cfPrefersTls = Interlocked.Read(ref _cfTlsWins) >= Interlocked.Read(ref _cfPlainWins);
+                var h2 = Volatile.Read(ref _h2Media);
 
-                    await _h2Media.BridgeChannelAsync(
-                        netStream,
-                        crypto,
-                        parsed.ProtoInt,
-                        parsed.DcId,
-                        h2Domain,
-                        () => _cfBalancer.GetCandidateDomains(parsed.DcId),
-                        up => Interlocked.Add(ref _bytesUp, up),
-                        down => Interlocked.Add(ref _bytesDown, down),
-                        ct).ConfigureAwait(false);
-                    return;
+                // 0a. Если задан свой CF Worker — пробуем его первым
+                if (_cfWorkerDomains.Count > 0
+                    && (parsed.IsTestDc ? MtProtoProtocol.DcTestIps : MtProtoProtocol.DcDefaultIps).TryGetValue(parsed.DcId, out var workerDst))
+                {
+                    var workerWs = await ConnectCfWorkerAsync(parsed.DcId, workerDst, ct).ConfigureAwait(false);
+                    if (workerWs is not null)
+                    {
+                        Interlocked.Increment(ref _cfProxyConnections);
+                        _lastRouteSummary = $"{dcTag} → CF Worker";
+                        EmitStatus();
+                        await using (workerWs.ConfigureAwait(false))
+                        {
+                            await workerWs.SendBinaryAsync(relayInit, ct).ConfigureAwait(false);
+                            await BridgeWsAsync(netStream, workerWs, crypto, splitter: null, ct).ConfigureAwait(false);
+                        }
+                        return;
+                    }
+                }
+
+                // 0b. HTTP/2 Media-ускоритель (с Replay/Poll-восстановлением и ротацией слотов)
+                if (h2 is not null
+                    && _activeSettings.EnableCfH2Media
+                    && _activeSettings.EnableCfProxyFallback
+                    && !_activeSettings.DisableCfTls
+                    && !parsed.IsTestDc
+                    && cfPrefersTls)
+                {
+                    var h2Domain = await h2.AcquireReadyDomainAsync(
+                        parsed.DcId, _cfBalancer.GetCandidateDomains(parsed.DcId), ct).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(h2Domain))
+                    {
+                        _cfBalancer.PinDomainForDc(parsed.DcId, h2Domain);
+                        Interlocked.Increment(ref _h2MediaConnections);
+                        Interlocked.Increment(ref _cfProxyConnections);
+                        _lastRouteSummary = $"{dcTag} → HTTP/2 Media ({h2Domain})";
+                        EmitStatus();
+
+                        await h2.BridgeChannelAsync(
+                            netStream,
+                            crypto,
+                            parsed.ProtoInt,
+                            parsed.DcId,
+                            h2Domain,
+                            () => _cfBalancer.GetCandidateDomains(parsed.DcId),
+                            up => Interlocked.Add(ref _bytesUp, up),
+                            down => Interlocked.Add(ref _bytesDown, down),
+                            ct).ConfigureAwait(false);
+                        return;
+                    }
+                }
+
+                // 0c. CF Proxy WebSocket (/apiws) — полноценный дуплексный WS через Cloudflare для всех DC1–DC5
+                if (_activeSettings.EnableCfProxyFallback && !parsed.IsTestDc)
+                {
+                    var cfResult = await ConnectCfProxyAsync(parsed.DcId, ct).ConfigureAwait(false);
+                    if (cfResult is { } cf)
+                    {
+                        _cfBalancer.PinDomainForDc(parsed.DcId, cf.BaseDomain);
+                        Interlocked.Increment(ref _cfProxyConnections);
+                        _lastRouteSummary = $"{dcTag} → CF Proxy ({(cf.UsedTls ? "TLS" : "HTTP")})";
+                        EmitStatus();
+
+                        await using (cf.Socket.ConfigureAwait(false))
+                        {
+                            await cf.Socket.SendBinaryAsync(relayInit, ct).ConfigureAwait(false);
+                            await BridgeWsAsync(netStream, cf.Socket, crypto, splitter, ct).ConfigureAwait(false);
+                        }
+                        return;
+                    }
                 }
             }
 
-            // 1. Попытка взять прогретое прямое WS-соединение из пула (Domain Fronting первым!)
+            // 1. Попытка взять прогретое прямое WS-соединение из пула (для чатов — первым; для медиа — если CF выключен/недоступен)
             var ws = await AcquireDirectWsAsync(parsed.DcId, parsed.IsMedia, parsed.IsTestDc, ct).ConfigureAwait(false);
             if (ws is not null)
             {
@@ -970,21 +1050,47 @@ public sealed class TgWsProxyService : IDisposable
 
     private async Task WarmupPoolsInternalAsync(CancellationToken ct)
     {
-        if (_activeSettings.PoolSize <= 0 || _dcRedirects.Count == 0)
-            return;
-
-        foreach (var (dc, ip) in _dcRedirects)
+        if (_activeSettings.PoolSize > 0 && _dcRedirects.Count > 0)
         {
-            if (ct.IsCancellationRequested)
-                return;
-
-            foreach (bool isMedia in new[] { false, true })
+            foreach (var (dc, ip) in _dcRedirects)
             {
-                var key = (dc, isMedia, _activeSettings.ForceTestDc);
-                var domains = MtProtoProtocol.GetWsDomains(dc, isMedia);
-                var path = _activeSettings.ForceTestDc ? MtProtoProtocol.WsPathTest : MtProtoProtocol.WsPath;
-                SchedulePoolRefill(key, ip, domains, path, ct);
+                if (ct.IsCancellationRequested)
+                    return;
+
+                foreach (bool isMedia in new[] { false, true })
+                {
+                    var key = (dc, isMedia, _activeSettings.ForceTestDc);
+                    var domains = MtProtoProtocol.GetWsDomains(dc, isMedia);
+                    var path = _activeSettings.ForceTestDc ? MtProtoProtocol.WsPathTest : MtProtoProtocol.WsPath;
+                    SchedulePoolRefill(key, ip, domains, path, ct);
+                }
             }
+        }
+
+        // Фоновый прогрев HTTP/2-линии для DC2/DC4 (одновременно за ~2.5с авто-определяет,
+        // доступен ли Cloudflare TLS:443 у провайдера или нужно сразу идти через быстрый CF Proxy HTTP:80)
+        var h2 = Volatile.Read(ref _h2Media);
+        if (h2 is not null
+            && _activeSettings.EnableCfH2Media
+            && _activeSettings.EnableCfProxyFallback
+            && !_activeSettings.DisableCfTls
+            && !_activeSettings.ForceTestDc)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var dom2 = await h2.AcquireReadyDomainAsync(2, _cfBalancer.GetCandidateDomains(2), ct).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(dom2))
+                    {
+                        _cfBalancer.PinDomainForDc(2, dom2);
+                        var dom4 = await h2.AcquireReadyDomainAsync(4, _cfBalancer.GetCandidateDomains(4), ct).ConfigureAwait(false);
+                        if (!string.IsNullOrEmpty(dom4))
+                            _cfBalancer.PinDomainForDc(4, dom4);
+                    }
+                }
+                catch { }
+            }, CancellationToken.None);
         }
 
         await Task.CompletedTask;
@@ -1167,7 +1273,7 @@ public sealed class TgWsProxyService : IDisposable
         _cfPlainWins = 0;
         _tryFrontingFirst = true;
 
-        _h2Media.ResetState();
+        _h2Media?.ResetState();
         _cfCooldownUntil.Clear();
         _tcpRetryAfter.Clear();
         _tcpFailures.Clear();
@@ -1209,7 +1315,7 @@ public sealed class TgWsProxyService : IDisposable
             Interlocked.Read(ref _frontingConnections),
             Interlocked.Read(ref _cfProxyConnections),
             Interlocked.Read(ref _h2MediaConnections),
-            _h2Media.TotalH2Requests,
+            Volatile.Read(ref _h2Media)?.TotalH2Requests ?? 0,
             Interlocked.Read(ref _tcpFallbackConnections),
             Interlocked.Read(ref _poolHits),
             Interlocked.Read(ref _poolMisses),
@@ -1245,7 +1351,8 @@ public sealed class TgWsProxyService : IDisposable
         try { _runCts?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         ClearWsPools();
-        try { _h2Media.Dispose(); } catch { }
+        var oldH2 = Interlocked.Exchange(ref _h2Media, null);
+        try { oldH2?.Dispose(); } catch { }
         try { _runCts?.Dispose(); } catch { }
         _lifecycleLock.Dispose();
     }

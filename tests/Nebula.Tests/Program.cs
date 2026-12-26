@@ -558,13 +558,18 @@ internal static class Program
             Assert(strippedUnenc.Length == 40, $"Unencrypted PaddedIntermediate unpadding expected 40, got {strippedUnenc.Length}");
 
             var framedReply = CfH2MediaBridge.EncodeNativeReply(strippedEnc, MtProtoProtocol.ProtoPaddedIntermediate);
-            Assert(framedReply.Length == 4 + 88 && BinaryPrimitives.ReadUInt32LittleEndian(framedReply.AsSpan(0, 4)) == 88u, "EncodeNativeReply intermediate mismatch");
+            Assert(framedReply.Length >= 4 + 88 && framedReply.Length <= 4 + 88 + 3
+                && BinaryPrimitives.ReadUInt32LittleEndian(framedReply.AsSpan(0, 4)) == (uint)(framedReply.Length - 4),
+                "EncodeNativeReply PaddedIntermediate mismatch");
 
             var errFrame = CfH2MediaBridge.EncodeNativeTransportError(-404, MtProtoProtocol.ProtoPaddedIntermediate);
-            Assert(errFrame.Length == 8 && BinaryPrimitives.ReadInt32LittleEndian(errFrame.AsSpan(4, 4)) == -404, "EncodeNativeTransportError mismatch");
+            Assert(errFrame.Length >= 8 && errFrame.Length <= 11 && BinaryPrimitives.ReadInt32LittleEndian(errFrame.AsSpan(4, 4)) == -404,
+                "EncodeNativeTransportError mismatch");
 
-            // Roundtrip TryReadNativePacketAsync with AES-256-CTR encrypted stream
-            var rawFramed = CfH2MediaBridge.EncodeNativeReply(encBody, MtProtoProtocol.ProtoPaddedIntermediate);
+            // Roundtrip TryReadNativePacketAsync with AES-256-CTR encrypted stream (client frame with 11 random padding bytes)
+            var rawFramed = new byte[4 + encBody.Length];
+            BinaryPrimitives.WriteUInt32LittleEndian(rawFramed.AsSpan(0, 4), (uint)encBody.Length);
+            encBody.CopyTo(rawFramed.AsSpan(4));
             using var encStream = new AesCtrStream(key, iv);
             using var decStream = new AesCtrStream(key, iv);
             var wireEncrypted = encStream.Transform(rawFramed);
@@ -894,6 +899,65 @@ internal static class Program
                 try { listener.Stop(); } catch { }
                 Directory.Delete(temp, recursive: true);
             }
+        });
+
+        Run("CfH2MediaBridge framing roundtrips Abridged, Intermediate, PaddedIntermediate (0..3B pad) & negative transport errors", () =>
+        {
+            // Encrypted-looking MTProto 2.0 body: auth_key_id != 0 (8B) + msg_key (16B) + 64B AES blocks = 88 bytes
+            var encBody = new byte[88];
+            RandomNumberGenerator.Fill(encBody);
+            encBody[0] = 0x77; // ensure auth_key_id != 0
+
+            foreach (uint proto in new[] { MtProtoProtocol.ProtoAbridged, MtProtoProtocol.ProtoIntermediate, MtProtoProtocol.ProtoPaddedIntermediate })
+            {
+                var key = new byte[32];
+                var iv = new byte[16];
+                RandomNumberGenerator.Fill(key);
+                RandomNumberGenerator.Fill(iv);
+
+                var encoded = CfH2MediaBridge.EncodeNativeReply(encBody, proto);
+                if (proto == MtProtoProtocol.ProtoPaddedIntermediate)
+                    Assert(encoded.Length >= 4 + encBody.Length && encoded.Length <= 4 + encBody.Length + 3,
+                        $"Unexpected PaddedIntermediate encoded length: {encoded.Length}");
+
+                using var enc = new AesCtrStream(key, iv);
+                using var dec = new AesCtrStream(key, iv);
+                var wire = enc.Transform(encoded);
+                using var ms = new MemoryStream(wire);
+                var parsed = CfH2MediaBridge.TryReadNativePacketAsync(ms, dec, proto, CancellationToken.None).GetAwaiter().GetResult();
+                Assert(parsed is not null, $"TryReadNativePacketAsync returned null for proto 0x{proto:X8}");
+                Assert(parsed!.Value.Body.AsSpan().SequenceEqual(encBody), $"Roundtrip body mismatch for proto 0x{proto:X8}");
+
+                // Negative transport error (-404)
+                var errWire = CfH2MediaBridge.EncodeNativeTransportError(-404, proto);
+                Assert(errWire.Length >= 5, "Transport error frame too short");
+                int payloadOff = proto == MtProtoProtocol.ProtoAbridged ? 1 : 4;
+                Assert(BinaryPrimitives.ReadInt32LittleEndian(errWire.AsSpan(payloadOff, 4)) == -404, "Transport error code mismatch");
+            }
+        });
+
+        Run("TgWsProxyService Start -> Stop -> Restart cleanly recreates H2 bridge without ObjectDisposedException", () =>
+        {
+            int port = FindFreeTcpPort();
+            var cfg = new TelegramProxySettings
+            {
+                Port = port,
+                PoolSize = 0,
+                EnableCfProxyFallback = false,
+                EnableCfH2Media = true
+            };
+            cfg.EnsureValidDefaults();
+
+            using var svc = new TgWsProxyService();
+            var r1 = svc.StartAsync(cfg).GetAwaiter().GetResult();
+            Assert(r1.Ok && svc.CurrentStatus.State == TgProxyState.Running, $"First start failed: {r1.Message}");
+            svc.StopAsync().GetAwaiter().GetResult();
+            Assert(svc.CurrentStatus.State == TgProxyState.Stopped, "Expected Stopped state");
+
+            var r2 = svc.RestartAsync(cfg).GetAwaiter().GetResult();
+            Assert(r2.Ok && svc.CurrentStatus.State == TgProxyState.Running, $"Restart failed: {r2.Message}");
+            Assert(svc.CurrentStatus.H2MediaRequests == 0, "Fresh H2 bridge snapshot should report 0 requests cleanly");
+            svc.StopAsync().GetAwaiter().GetResult();
         });
 
         Console.WriteLine();
