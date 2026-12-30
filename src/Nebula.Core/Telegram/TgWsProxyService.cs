@@ -580,7 +580,7 @@ public sealed class TgWsProxyService : IDisposable
                         await using (cf.Socket.ConfigureAwait(false))
                         {
                             await cf.Socket.SendBinaryAsync(relayInit, ct).ConfigureAwait(false);
-                            await BridgeWsAsync(netStream, cf.Socket, crypto, splitter, ct).ConfigureAwait(false);
+                            await BridgeWsAsync(netStream, cf.Socket, crypto, splitter, ct, watchMediaTlsStall: cf.UsedTls).ConfigureAwait(false);
                         }
                         return;
                     }
@@ -904,9 +904,13 @@ public sealed class TgWsProxyService : IDisposable
                 if (timeouts >= CfConnectTimeoutsSec.Length)
                     break;
             }
-            catch
+            catch (Exception ex)
             {
-                _cfCooldownUntil[key] = DateTimeOffset.UtcNow + CfTimeoutCooldown;
+                bool dnsDead = ex.GetBaseException() is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData };
+                var cd = dnsDead ? TimeSpan.FromMinutes(10) : CfTimeoutCooldown;
+                _cfCooldownUntil[key] = DateTimeOffset.UtcNow + cd;
+                if (dnsDead)
+                    _cfCooldownUntil[(baseDomain, !useTls)] = DateTimeOffset.UtcNow + cd;
             }
         }
 
@@ -918,10 +922,14 @@ public sealed class TgWsProxyService : IDisposable
         RawWebSocketClient ws,
         MtProtoCryptoContext crypto,
         MtProtoMsgSplitter? splitter,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool watchMediaTlsStall = false)
     {
         using var bridgeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = bridgeCts.Token;
+
+        long lastClientSendTicks = 0;
+        long lastUpstreamRecvTicks = Stopwatch.GetTimestamp();
 
         var upTask = Task.Run(async () =>
         {
@@ -960,6 +968,8 @@ public sealed class TgWsProxyService : IDisposable
                 {
                     await ws.SendBinaryAsync(encBuf.AsMemory(0, read), token).ConfigureAwait(false);
                 }
+
+                Volatile.Write(ref lastClientSendTicks, Stopwatch.GetTimestamp());
             }
         }, CancellationToken.None);
 
@@ -971,6 +981,7 @@ public sealed class TgWsProxyService : IDisposable
                 if (data is null)
                     break;
 
+                Volatile.Write(ref lastUpstreamRecvTicks, Stopwatch.GetTimestamp());
                 Interlocked.Add(ref _bytesDown, data.Length);
                 crypto.TelegramDecryptor.Transform(data, data);
                 crypto.ClientEncryptor.Transform(data, data);
@@ -979,14 +990,47 @@ public sealed class TgWsProxyService : IDisposable
             }
         }, CancellationToken.None);
 
+        Task? stallWatchTask = watchMediaTlsStall
+            ? Task.Run(async () =>
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                    long sentTicks = Volatile.Read(ref lastClientSendTicks);
+                    long recvTicks = Volatile.Read(ref lastUpstreamRecvTicks);
+                    if (sentTicks > recvTicks)
+                    {
+                        double waitingSec = (Stopwatch.GetTimestamp() - sentTicks) / (double)Stopwatch.Frequency;
+                        if (waitingSec >= 18.0)
+                        {
+                            _log(LogLevel.Warning, "TG-Proxy",
+                                "CF Proxy TLS медиа-поток завис без ответа 18с (возможен 16КБ дроп ТСПУ) — переключаемся на быстрый CF Proxy HTTP:80.");
+                            OnCfTlsGloballyBlocked();
+                            break;
+                        }
+                    }
+                }
+            }, CancellationToken.None)
+            : null;
+
         try
         {
-            await Task.WhenAny(upTask, downTask).ConfigureAwait(false);
+            if (stallWatchTask is not null)
+                await Task.WhenAny(upTask, downTask, stallWatchTask).ConfigureAwait(false);
+            else
+                await Task.WhenAny(upTask, downTask).ConfigureAwait(false);
         }
         finally
         {
             try { bridgeCts.Cancel(); } catch { }
-            try { await Task.WhenAll(upTask, downTask).ConfigureAwait(false); } catch { }
+            try
+            {
+                if (stallWatchTask is not null)
+                    await Task.WhenAll(upTask, downTask, stallWatchTask).ConfigureAwait(false);
+                else
+                    await Task.WhenAll(upTask, downTask).ConfigureAwait(false);
+            }
+            catch { }
         }
     }
 

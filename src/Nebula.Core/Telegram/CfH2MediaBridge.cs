@@ -40,12 +40,14 @@ public sealed class CfH2MediaBridge : IDisposable
     private const int ReplayMaxAttempts = 3;
 
     private static readonly TimeSpan DomainCooldown = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DnsDeadDomainCooldown = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan DcFallbackCooldown = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan GlobalTlsBlockedCooldown = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan GlobalTlsBlockedCooldown = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan PreflightCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan PreflightTimeout = TimeSpan.FromSeconds(2.5);
-    private static readonly TimeSpan SetupBudget = TimeSpan.FromSeconds(3.2);
+    private static readonly TimeSpan SetupBudget = TimeSpan.FromSeconds(3.5);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(65);
+    private static readonly TimeSpan BodyReadStallTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ReplayIdleDelay = TimeSpan.FromSeconds(1.0);
     private static readonly TimeSpan ReplayRequestDelay = TimeSpan.FromSeconds(3.0);
     private static readonly TimeSpan ReplayCheckInterval = TimeSpan.FromMilliseconds(250);
@@ -110,7 +112,7 @@ public sealed class CfH2MediaBridge : IDisposable
             return null;
 
         // 1. Мгновенный возврат, если уже есть прогретый и валидный H2-домен для этого DC
-        var toProbe = new List<string>(2);
+        var toProbe = new List<string>(3);
         foreach (var domain in candidateDomains)
         {
             if (_domainCooldownUntil.TryGetValue(domain, out var coolUntil) && now < coolUntil)
@@ -126,48 +128,57 @@ public sealed class CfH2MediaBridge : IDisposable
                 return domain;
             }
 
-            if (toProbe.Count < 2)
+            if (toProbe.Count < 3)
                 toProbe.Add(domain);
         }
 
         if (toProbe.Count == 0)
             return null;
 
-        // 2. Быстрый параллельный preflight до 2 доменов (укладывается в ~2.5с вместо 8–22с)
+        // 2. Быстрый параллельный preflight до 3 доменов (отличаем DNS NXDOMAIN от реальной блокировки TLS:443!)
         using var setupCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         setupCts.CancelAfter(SetupBudget);
 
+        int tlsOrNetFails = 0;
         var probeTasks = toProbe.Select(dom => ProbeSingleDomainAsync(effectiveDc, dom, setupCts.Token)).ToList();
         while (probeTasks.Count > 0)
         {
             var finished = await Task.WhenAny(probeTasks).ConfigureAwait(false);
             probeTasks.Remove(finished);
-            var (ok, domain) = await finished.ConfigureAwait(false);
-            if (ok)
+            var (status, domain) = await finished.ConfigureAwait(false);
+            if (status == PreflightStatus.Ok)
             {
                 try { setupCts.Cancel(); } catch { }
                 return domain;
             }
+
+            if (status == PreflightStatus.TlsOrNetworkFailed)
+                tlsOrNetFails++;
         }
 
-        // Если оба независимых CF-домена не ответили по TLS:443 — провайдер режет Cloudflare TLS.
-        // Ставим глобальный cooldown на 90с, чтобы все DC1–DC5 сразу шли через быстрый CF Proxy HTTP:80!
-        if (!ct.IsCancellationRequested && toProbe.Count >= 2)
+        // Если >= 2 живых по DNS CF-домена не ответили по TLS:443 — провайдер режет Cloudflare TLS.
+        // Ставим глобальный cooldown на 120с, чтобы все DC1–DC5 сразу шли через быстрый CF Proxy HTTP:80!
+        if (!ct.IsCancellationRequested && tlsOrNetFails >= 2)
         {
-            long nextUntil = (DateTimeOffset.UtcNow + GlobalTlsBlockedCooldown).UtcTicks;
-            long prev = Interlocked.Exchange(ref _globalTlsBlockedUntilUtcTicks, nextUntil);
-            if (prev < DateTimeOffset.UtcNow.UtcTicks)
-            {
-                _log(LogLevel.Info, "TG-H2",
-                    "Cloudflare TLS:443 недоступен у провайдера — автоматически переводим медиа-канал на быстрый CF Proxy HTTP:80 (MTProto-шифрование сохранено).");
-            }
-            _onGlobalTlsBlocked?.Invoke();
+            TriggerGlobalTlsBlocked("Cloudflare TLS:443 недоступен у провайдера — автоматически переводим медиа-канал на быстрый CF Proxy HTTP:80 (MTProto-шифрование сохранено).");
         }
 
         return null;
     }
 
-    private async Task<(bool Ok, string Domain)> ProbeSingleDomainAsync(int effectiveDc, string domain, CancellationToken ct)
+    private enum PreflightStatus { Ok, DnsNotFound, TlsOrNetworkFailed }
+
+    private void TriggerGlobalTlsBlocked(string logMessage)
+    {
+        long nowTicks = DateTimeOffset.UtcNow.UtcTicks;
+        long nextUntil = (DateTimeOffset.UtcNow + GlobalTlsBlockedCooldown).UtcTicks;
+        long prev = Interlocked.Exchange(ref _globalTlsBlockedUntilUtcTicks, nextUntil);
+        if (prev < nowTicks)
+            _log(LogLevel.Info, "TG-H2", logMessage);
+        _onGlobalTlsBlocked?.Invoke();
+    }
+
+    private async Task<(PreflightStatus Status, string Domain)> ProbeSingleDomainAsync(int effectiveDc, string domain, CancellationToken ct)
     {
         var host = $"kws{effectiveDc}.{domain}";
         var cacheKey = (effectiveDc, domain);
@@ -178,36 +189,38 @@ public sealed class CfH2MediaBridge : IDisposable
         }
         catch (OperationCanceledException)
         {
-            return (false, domain);
+            return (PreflightStatus.TlsOrNetworkFailed, domain);
         }
 
         try
         {
             if (_disposed || ct.IsCancellationRequested)
-                return (false, domain);
+                return (PreflightStatus.TlsOrNetworkFailed, domain);
 
             if (_preflightOkUntil.TryGetValue(cacheKey, out var okUntil)
                 && DateTimeOffset.UtcNow < okUntil
                 && _lanes.TryGetValue(host, out var cachedLane)
                 && !cachedLane.IsInCooldown)
             {
-                return (true, domain);
+                return (PreflightStatus.Ok, domain);
             }
 
             var lane = GetOrCreateLane(host);
             if (lane.IsInCooldown)
-                return (false, domain);
+                return (PreflightStatus.TlsOrNetworkFailed, domain);
 
-            if (await PreflightHttp2Async(lane, ct).ConfigureAwait(false))
+            var status = await PreflightHttp2Async(lane, ct).ConfigureAwait(false);
+            if (status == PreflightStatus.Ok)
             {
                 _preflightOkUntil[cacheKey] = DateTimeOffset.UtcNow + PreflightCacheTtl;
                 _domainCooldownUntil.TryRemove(domain, out _);
-                return (true, domain);
+                return (PreflightStatus.Ok, domain);
             }
 
-            lane.MarkCooldown(DomainCooldown);
-            _domainCooldownUntil[domain] = DateTimeOffset.UtcNow + DomainCooldown;
-            return (false, domain);
+            var cooldown = status == PreflightStatus.DnsNotFound ? DnsDeadDomainCooldown : DomainCooldown;
+            lane.MarkCooldown(cooldown);
+            _domainCooldownUntil[domain] = DateTimeOffset.UtcNow + cooldown;
+            return (status, domain);
         }
         finally
         {
@@ -251,7 +264,13 @@ public sealed class CfH2MediaBridge : IDisposable
 
         await channel.RunAsync(clientStream, crypto, ct).ConfigureAwait(false);
 
-        if (channel.BytesDown > 0)
+        if (channel.StalledOnBody && !ct.IsCancellationRequested)
+        {
+            // Детектор 16КБ ТСПУ-дропа Cloudflare TLS: даже если мелкие пакеты (<16КБ) прошли,
+            // залипание чтения тела ответа на 10с означает дроп CF TLS — мгновенно переводим все медиа на CF Proxy HTTP:80!
+            TriggerGlobalTlsBlocked($"DC{effectiveDc}m: обнаружено залипание скачивания по CF TLS:443 (16КБ ТСПУ-дроп) — переводим медиа на быстрый CF Proxy HTTP:80.");
+        }
+        else if (channel.BytesDown > 0)
         {
             _dcZeroByteFailures.TryRemove(effectiveDc, out _);
             _dcH2CooldownUntil.TryRemove(effectiveDc, out _);
@@ -274,7 +293,7 @@ public sealed class CfH2MediaBridge : IDisposable
         return _lanes.GetOrAdd(host, h => new HttpLane(h, _log));
     }
 
-    private static async Task<bool> PreflightHttp2Async(HttpLane lane, CancellationToken ct)
+    private static async Task<PreflightStatus> PreflightHttp2Async(HttpLane lane, CancellationToken ct)
     {
         try
         {
@@ -289,11 +308,15 @@ public sealed class CfH2MediaBridge : IDisposable
             using var resp = await lane.Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             int code = (int)resp.StatusCode;
             // Telegram nginx /api отвечает 501 (или 2xx/405) на HEAD — подтверждает живой HTTP/2 туннель до Telegram!
-            return resp.Version.Major >= 2 && ((code >= 200 && code < 300) || code is 405 or 501);
+            return resp.Version.Major >= 2 && ((code >= 200 && code < 300) || code is 405 or 501)
+                ? PreflightStatus.Ok
+                : PreflightStatus.TlsOrNetworkFailed;
         }
-        catch
+        catch (Exception ex)
         {
-            return false;
+            if (ex.GetBaseException() is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData })
+                return PreflightStatus.DnsNotFound;
+            return PreflightStatus.TlsOrNetworkFailed;
         }
     }
 
@@ -746,9 +769,11 @@ public sealed class CfH2MediaBridge : IDisposable
         private int _transportErrorCode;
         private long _bytesDown;
         private volatile bool _failedWithH2Error;
+        private volatile bool _stalledOnBody;
 
         public long BytesDown => Interlocked.Read(ref _bytesDown);
         public bool FailedWithH2Error => _failedWithH2Error;
+        public bool StalledOnBody => _stalledOnBody;
 
         public H2MediaChannel(
             CfH2MediaBridge owner,
@@ -1087,7 +1112,21 @@ public sealed class CfH2MediaBridge : IDisposable
 
                 while (true)
                 {
-                    int read = await respStream.ReadAsync(buf, reqToken).ConfigureAwait(false);
+                    int read;
+                    using (var stallCts = CancellationTokenSource.CreateLinkedTokenSource(reqToken))
+                    {
+                        stallCts.CancelAfter(BodyReadStallTimeout);
+                        try
+                        {
+                            read = await respStream.ReadAsync(buf, stallCts.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!reqToken.IsCancellationRequested)
+                        {
+                            _stalledOnBody = true;
+                            throw new IOException($"H2 body read stalled for {BodyReadStallTimeout.TotalSeconds:0}s at {ms.Length}B (possible 16KB CF TLS cutoff)");
+                        }
+                    }
+
                     if (read == 0)
                         break;
 

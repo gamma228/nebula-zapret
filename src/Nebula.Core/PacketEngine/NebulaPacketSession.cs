@@ -320,9 +320,11 @@ public sealed class NebulaPacketSession : IDisposable
             if (l7.Hostname.Contains("googlevideo.com", StringComparison.OrdinalIgnoreCase))
                 flow.IsYoutubeMedia = true;
 
-            // Исключённые домены (российские банки, Госуслуги, Яндекс, VK и др.) никогда не трогаем!
-            if (_excludeDomains.Matches(l7.Hostname))
+            // Исключённые домены (российские банки, Госуслуги, Яндекс, VK и др.) и собственные домены Telegram WS Proxy
+            // (kws1..5.*, kws1-1..5-1.*) НИКОГДА не десинкаем — иначе запретка ломает HTTP:80 /apiws и провоцирует 16КБ дроп CF TLS!
+            if (_excludeDomains.Matches(l7.Hostname) || IsTelegramProxyHost(l7.Hostname))
             {
+                flow.FastPassthrough = true;
                 WinDivertNative.Send(handle, packet, ref addr, out _);
                 return;
             }
@@ -663,6 +665,29 @@ public sealed class NebulaPacketSession : IDisposable
         }
 
         return list.Count > 0 ? list.ToArray() : [(1024, 65535)];
+    }
+
+    /// <summary>
+    /// Распознаёт хосты встроенного Telegram WS/H2 Proxy (kws1..5.*, kws1-1..5-1.*), чтобы DPI-движок
+    /// не применял десинк к нашему собственному прокси (на порту 80 десинк портит WebSocket Upgrade,
+    /// а на порту 443 пробивает только ClientHello и маскирует 16КБ ТСПУ-дроп Cloudflare TLS).
+    /// </summary>
+    public static bool IsTelegramProxyHost(string? host)
+    {
+        if (string.IsNullOrEmpty(host) || host.Length < 6)
+            return false;
+
+        if ((host[0] is not ('k' or 'K')) || (host[1] is not ('w' or 'W')) || (host[2] is not ('s' or 'S')))
+            return false;
+
+        char dc = host[3];
+        if (dc < '1' || dc > '9')
+            return false;
+
+        if (host[4] == '.')
+            return true;
+
+        return host.Length >= 8 && host[4] == '-' && host[5] == '1' && host[6] == '.';
     }
 
     private static bool IsPortInRanges(ushort port, (int Min, int Max)[] ranges)

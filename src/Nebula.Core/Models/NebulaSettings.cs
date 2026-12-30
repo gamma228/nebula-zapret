@@ -226,7 +226,7 @@ public sealed class TelegramProxySettings
 /// <summary>Сохраняемые настройки приложения Nebula.</summary>
 public sealed class NebulaSettings
 {
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
     public int ConfigSchemaVersion { get; set; } = CurrentSchemaVersion;
     public LaunchMode LaunchMode { get; set; } = LaunchMode.SmartOrchestrator;
     public string ActiveScenarioId { get; set; } = "universal";
@@ -391,6 +391,12 @@ public sealed class SettingsStore
                         if (!loaded.GeoProxy.EnabledGeoPacks.Contains(packId, StringComparer.OrdinalIgnoreCase))
                             loaded.GeoProxy.EnabledGeoPacks.Add(packId);
                     }
+                }
+
+                // Миграция v3.8.3: отключаем агрессивный SendResetOnSilentDrop со старых профилей (чтобы запретка не слала RST в TG Proxy / браузер)
+                if (loaded.ConfigSchemaVersion < 7)
+                {
+                    loaded.Orchestrator.SendResetOnSilentDrop = false;
                 }
 
                 loaded.ConfigSchemaVersion = NebulaSettings.CurrentSchemaVersion;

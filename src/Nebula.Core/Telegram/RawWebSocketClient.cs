@@ -44,7 +44,23 @@ public sealed class RawWebSocketClient : IAsyncDisposable, IDisposable
     private readonly MemoryStream _fragBuffer = new();
     private volatile bool _closed;
 
-    public bool IsClosed => _closed || !_tcp.Connected;
+    public bool IsClosed
+    {
+        get
+        {
+            if (_closed || !_tcp.Connected)
+                return true;
+            try
+            {
+                var sock = _tcp.Client;
+                return sock is null || (sock.Poll(0, SelectMode.SelectRead) && sock.Available == 0);
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
 
     private RawWebSocketClient(TcpClient tcp, Stream stream)
     {

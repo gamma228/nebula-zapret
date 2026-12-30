@@ -960,6 +960,28 @@ internal static class Program
             svc.StopAsync().GetAwaiter().GetResult();
         });
 
+        Run("NebulaPacketSession exempts TG Proxy hosts (kws1..5.*) from DPI self-desync & schema v7 disables legacy SendResetOnSilentDrop", () =>
+        {
+            Assert(NebulaPacketSession.IsTelegramProxyHost("kws2.pclead.co.uk"), "kws2 CF host must be exempt");
+            Assert(NebulaPacketSession.IsTelegramProxyHost("kws4-1.web.telegram.org"), "kws4-1 media host must be exempt");
+            Assert(NebulaPacketSession.IsTelegramProxyHost("KWS5.notelega.co.uk"), "case-insensitive kws5 must be exempt");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("www.youtube.com"), "YouTube must NOT be exempt");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("cdn.discordapp.com"), "Discord must NOT be exempt");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("cloudflare.com"), "Regular cloudflare.com must NOT be exempt");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("kws.example.com"), "Malformed kws. without DC digit must NOT be exempt");
+
+            var temp = CreateTempDir();
+            try
+            {
+                var path = Path.Combine(temp, "nebula.json");
+                File.WriteAllText(path, """{"configSchemaVersion":6,"orchestrator":{"sendResetOnSilentDrop":true}}""");
+                var loaded = new SettingsStore(path).Load();
+                Assert(loaded.ConfigSchemaVersion == NebulaSettings.CurrentSchemaVersion && !loaded.Orchestrator.SendResetOnSilentDrop,
+                    "Schema v7 migration must disable legacy SendResetOnSilentDrop");
+            }
+            finally { Directory.Delete(temp, recursive: true); }
+        });
+
         Console.WriteLine();
         Console.WriteLine($"TOTAL: {_passed + _failed} | PASSED: {_passed} | FAILED: {_failed}");
         return _failed == 0 ? 0 : 1;

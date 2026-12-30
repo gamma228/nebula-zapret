@@ -16,6 +16,7 @@ public sealed class NebulaSentinelService : IDisposable
     private readonly Func<Task>? _secondaryRecoverAction;
 
     private DateTimeOffset _lastRecovery = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastSecondaryRecovery = DateTimeOffset.MinValue;
     private bool _userWantsRunning;
     private bool _disposed;
 
@@ -35,6 +36,7 @@ public sealed class NebulaSentinelService : IDisposable
 
         _engine.StatusChanged += OnStatusChanged;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
     }
 
     public void NotifyUserIntent(bool shouldRun) => _userWantsRunning = shouldRun;
@@ -73,14 +75,27 @@ public sealed class NebulaSentinelService : IDisposable
         }
     }
 
+    private void OnNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        // Срабатывает при включении/выключении VPN, смене IP или переключении адаптера:
+        // сбрасываем протухшие зомби-сокеты TG Proxy (WS pool + HTTP/2 lanes), НЕ трогая активный WinDivert-движок!
+        if (_secondaryRecoverAction is not null && _isEnabled())
+            _ = RunSecondaryRecoveryAsync("смена сетевого интерфейса / VPN");
+    }
+
     private async Task RunSecondaryRecoveryAsync(string reason)
     {
         if (_disposed || _secondaryRecoverAction is null)
             return;
 
+        var now = DateTimeOffset.Now;
+        if (now - _lastSecondaryRecovery < TimeSpan.FromSeconds(5))
+            return;
+        _lastSecondaryRecovery = now;
+
         try
         {
-            await Task.Delay(2500).ConfigureAwait(false);
+            await Task.Delay(2000).ConfigureAwait(false);
             if (!_disposed && _isEnabled())
                 await _secondaryRecoverAction().ConfigureAwait(false);
         }
@@ -128,5 +143,6 @@ public sealed class NebulaSentinelService : IDisposable
         _disposed = true;
         _engine.StatusChanged -= OnStatusChanged;
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+        NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
     }
 }
