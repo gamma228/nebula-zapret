@@ -960,15 +960,23 @@ internal static class Program
             svc.StopAsync().GetAwaiter().GetResult();
         });
 
-        Run("NebulaPacketSession exempts TG Proxy hosts (kws1..5.*) from DPI self-desync & schema v7 disables legacy SendResetOnSilentDrop", () =>
+        Run("NebulaPacketSession routes kws*.co.uk:443 through DPI orchestrator (tg-cf-proxy), exempts port 80 & direct WS, and schema v7 disables legacy SendResetOnSilentDrop", () =>
         {
-            Assert(NebulaPacketSession.IsTelegramProxyHost("kws2.pclead.co.uk"), "kws2 CF host must be exempt");
-            Assert(NebulaPacketSession.IsTelegramProxyHost("kws4-1.web.telegram.org"), "kws4-1 media host must be exempt");
-            Assert(NebulaPacketSession.IsTelegramProxyHost("KWS5.notelega.co.uk"), "case-insensitive kws5 must be exempt");
-            Assert(!NebulaPacketSession.IsTelegramProxyHost("www.youtube.com"), "YouTube must NOT be exempt");
-            Assert(!NebulaPacketSession.IsTelegramProxyHost("cdn.discordapp.com"), "Discord must NOT be exempt");
-            Assert(!NebulaPacketSession.IsTelegramProxyHost("cloudflare.com"), "Regular cloudflare.com must NOT be exempt");
-            Assert(!NebulaPacketSession.IsTelegramProxyHost("kws.example.com"), "Malformed kws. without DC digit must NOT be exempt");
+            Assert(NebulaPacketSession.IsTelegramProxyHost("kws2.pclead.co.uk"), "kws2 CF host must match TG proxy");
+            Assert(NebulaPacketSession.IsTelegramCfProxyHost("kws2.pclead.co.uk"), "kws2.pclead.co.uk must be routed as CF Proxy host (DPI bypass on :443)");
+            Assert(NebulaPacketSession.IsTelegramDirectWsHost("kws4-1.web.telegram.org"), "kws4-1.web.telegram.org must be direct WS host");
+            Assert(!NebulaPacketSession.IsTelegramCfProxyHost("kws4-1.web.telegram.org"), "web.telegram.org must NOT be treated as CF Proxy host");
+            Assert(NebulaPacketSession.IsTelegramCfProxyHost("KWS5.notelega.co.uk"), "case-insensitive kws5 must match CF Proxy host");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("www.youtube.com"), "YouTube must NOT match TG proxy");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("cdn.discordapp.com"), "Discord must NOT match TG proxy");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("cloudflare.com"), "Regular cloudflare.com must NOT match TG proxy");
+            Assert(!NebulaPacketSession.IsTelegramProxyHost("kws.example.com"), "Malformed kws. without DC digit must NOT match");
+
+            var recipes = OrchestratorBuilder.BuiltInRecipes.Select(r => r.NativeRecipe).ToList();
+            var ctrl = new NebulaAdaptiveController(recipes, new OrchestratorSettings { EnableSmartCdnGrouping = true }, adaptiveEnabled: true, _ => { });
+            Assert(ctrl.NormalizeHostKey("kws2.pclead.co.uk", 0) == "tg-cf-proxy"
+                && ctrl.NormalizeHostKey("kws4.notelega.co.uk", 0) == "tg-cf-proxy",
+                "All Telegram CF Proxy domains must group into shared 'tg-cf-proxy' orchestrator family");
 
             var temp = CreateTempDir();
             try

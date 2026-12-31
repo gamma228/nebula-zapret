@@ -41,13 +41,13 @@ public sealed class CfH2MediaBridge : IDisposable
 
     private static readonly TimeSpan DomainCooldown = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DnsDeadDomainCooldown = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan DcFallbackCooldown = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan GlobalTlsBlockedCooldown = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan DcFallbackCooldown = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan GlobalTlsBlockedCooldown = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan PreflightCacheTtl = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan PreflightTimeout = TimeSpan.FromSeconds(2.5);
-    private static readonly TimeSpan SetupBudget = TimeSpan.FromSeconds(3.5);
+    private static readonly TimeSpan PreflightTimeout = TimeSpan.FromSeconds(3.5);
+    private static readonly TimeSpan SetupBudget = TimeSpan.FromSeconds(4.5);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(65);
-    private static readonly TimeSpan BodyReadStallTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan BodyReadStallTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ReplayIdleDelay = TimeSpan.FromSeconds(1.0);
     private static readonly TimeSpan ReplayRequestDelay = TimeSpan.FromSeconds(3.0);
     private static readonly TimeSpan ReplayCheckInterval = TimeSpan.FromMilliseconds(250);

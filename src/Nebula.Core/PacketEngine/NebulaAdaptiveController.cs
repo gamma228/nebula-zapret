@@ -214,6 +214,11 @@ public sealed class NebulaAdaptiveController
         if (!_cdnGrouping)
             return lower;
 
+        // Все встроенные CF-домены Telegram Proxy (kws1..5.*.co.uk) объединяем в одну семью,
+        // чтобы найденный оркестратором рецепт сразу работал для всех 20 доменов и всех DC1–DC5!
+        if (NebulaPacketSession.IsTelegramCfProxyHost(lower))
+            return "tg-cf-proxy";
+
         foreach (var family in CdnFamilies)
         {
             if (lower.Equals(family, StringComparison.Ordinal))

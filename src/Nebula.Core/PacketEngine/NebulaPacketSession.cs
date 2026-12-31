@@ -320,9 +320,12 @@ public sealed class NebulaPacketSession : IDisposable
             if (l7.Hostname.Contains("googlevideo.com", StringComparison.OrdinalIgnoreCase))
                 flow.IsYoutubeMedia = true;
 
-            // Исключённые домены (российские банки, Госуслуги, Яндекс, VK и др.) и собственные домены Telegram WS Proxy
-            // (kws1..5.*, kws1-1..5-1.*) НИКОГДА не десинкаем — иначе запретка ломает HTTP:80 /apiws и провоцирует 16КБ дроп CF TLS!
-            if (_excludeDomains.Matches(l7.Hostname) || IsTelegramProxyHost(l7.Hostname))
+            // Исключённые домены (российские банки, Госуслуги, Яндекс, VK и др.) никогда не трогаем.
+            // Также не десинкаем порт 80 для Telegram WS Proxy (иначе портится HTTP Upgrade /apiws)
+            // и прямой Domain Fronting к *.web.telegram.org — но kws*.co.uk на порту 443 ОБЯЗАТЕЛЬНО обходим запреткой!
+            if (_excludeDomains.Matches(l7.Hostname)
+                || (parsed.DstPort == 80 && IsTelegramProxyHost(l7.Hostname))
+                || IsTelegramDirectWsHost(l7.Hostname))
             {
                 flow.FastPassthrough = true;
                 WinDivertNative.Send(handle, packet, ref addr, out _);
@@ -337,9 +340,12 @@ public sealed class NebulaPacketSession : IDisposable
         bool shouldDesync = false;
         if (isStandardWebPort && l7.Kind is L7PayloadKind.TlsClientHello or L7PayloadKind.HttpRequest)
         {
-            // РАЗДЕЛЬНАЯ логика (ИЛИ, а не И!): либо домен в списках, либо IP в ipset-all.txt
+            // РАЗДЕЛЬНАЯ логика (ИЛИ, а не И!): либо домен в списках, либо IP в ipset-all.txt,
+            // либо встроенные CF-домены Telegram Proxy (kws*.co.uk и др.) на порту 443 — чтобы ТСПУ не рвал H2 Media!
             bool domainMatch = !string.IsNullOrWhiteSpace(l7.Hostname)
-                && (_bypassDomains.Matches(l7.Hostname) || _googleDomains.Matches(l7.Hostname));
+                && (_bypassDomains.Matches(l7.Hostname)
+                    || _googleDomains.Matches(l7.Hostname)
+                    || (parsed.DstPort == 443 && IsTelegramCfProxyHost(l7.Hostname)));
             bool ipMatch = !parsed.IsIPv6 && _bypassIps.Contains(parsed.DstIpv4);
             shouldDesync = domainMatch || ipMatch;
         }
@@ -667,11 +673,7 @@ public sealed class NebulaPacketSession : IDisposable
         return list.Count > 0 ? list.ToArray() : [(1024, 65535)];
     }
 
-    /// <summary>
-    /// Распознаёт хосты встроенного Telegram WS/H2 Proxy (kws1..5.*, kws1-1..5-1.*), чтобы DPI-движок
-    /// не применял десинк к нашему собственному прокси (на порту 80 десинк портит WebSocket Upgrade,
-    /// а на порту 443 пробивает только ClientHello и маскирует 16КБ ТСПУ-дроп Cloudflare TLS).
-    /// </summary>
+    /// <summary>Распознаёт любые хосты Telegram WS/H2 Proxy (kws1..9.*, kws1-1..9-1.*).</summary>
     public static bool IsTelegramProxyHost(string? host)
     {
         if (string.IsNullOrEmpty(host) || host.Length < 6)
@@ -689,6 +691,14 @@ public sealed class NebulaPacketSession : IDisposable
 
         return host.Length >= 8 && host[4] == '-' && host[5] == '1' && host[6] == '.';
     }
+
+    /// <summary>Прямые домены Telegram WebSocket (*.web.telegram.org) — работают через Domain Fronting без DPI-десинка.</summary>
+    public static bool IsTelegramDirectWsHost(string? host) =>
+        !string.IsNullOrEmpty(host) && host.EndsWith(".web.telegram.org", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Cloudflare Proxy-домены Telegram (kws1..5.*.co.uk и др.) — на порту 443 требуют DPI-обход для H2 Media!</summary>
+    public static bool IsTelegramCfProxyHost(string? host) =>
+        IsTelegramProxyHost(host) && !IsTelegramDirectWsHost(host);
 
     private static bool IsPortInRanges(ushort port, (int Min, int Max)[] ranges)
     {

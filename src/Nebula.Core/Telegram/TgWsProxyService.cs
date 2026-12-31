@@ -108,6 +108,7 @@ public sealed class TgWsProxyService : IDisposable
     private volatile bool _disposed;
     private long _cfTlsWins;
     private long _cfPlainWins;
+    private long _cfTlsCooldownUntilUtcTicks;
 
     private TgProxyState _state = TgProxyState.Stopped;
     private DateTimeOffset? _startedAt;
@@ -254,6 +255,7 @@ public sealed class TgWsProxyService : IDisposable
         try { oldH2?.Dispose(); } catch { }
         Interlocked.Exchange(ref _cfTlsWins, 0);
         Interlocked.Exchange(ref _cfPlainWins, 0);
+        Interlocked.Exchange(ref _cfTlsCooldownUntilUtcTicks, 0);
         _cfCooldownUntil.Clear();
         _tcpRetryAfter.Clear();
         _tcpFailures.Clear();
@@ -372,12 +374,12 @@ public sealed class TgWsProxyService : IDisposable
 
     private void OnCfTlsGloballyBlocked()
     {
-        // Смещаем предпочтение в пользу быстрого CF Proxy HTTP:80, чтобы не тратить 2.5с на заблокированный TLS:443
-        long tls = Interlocked.Read(ref _cfTlsWins);
-        long plain = Interlocked.Read(ref _cfPlainWins);
-        if (plain <= tls)
-            Interlocked.Exchange(ref _cfPlainWins, tls + 1);
+        // Временный cooldown на 45с (НИКОГДА не залипаем навечно на порту 80 — после 45с снова пробуем быстрый TLS:443 / HTTP/2!)
+        Interlocked.Exchange(ref _cfTlsCooldownUntilUtcTicks, (DateTimeOffset.UtcNow + TimeSpan.FromSeconds(45)).UtcTicks);
     }
+
+    private bool IsCfTlsInGlobalCooldown =>
+        DateTimeOffset.UtcNow.UtcTicks < Interlocked.Read(ref _cfTlsCooldownUntilUtcTicks);
 
     private async Task StopInternalAsync()
     {
@@ -505,14 +507,14 @@ public sealed class TgWsProxyService : IDisposable
 
             string dcTag = $"DC{parsed.DcId}{(parsed.IsMedia ? "m" : "")}{(parsed.IsTestDc ? "t" : "")}";
 
-            // Для МЕДИА (фото, гс, кружочки, видео, файлы) порядок:
+            // Для МЕДИА (фото, гс, кружочки, видео, файлы) оптимальный порядок:
             //   1) Пользовательский CF Worker (если задан)
-            //   2) Нативный HTTP/2 Media-ускоритель v2 (Cloudflare /api с Replay/Poll-движком — обходит троттлинг 149.154.167.220 и работает на всех DC1–DC5)
-            //   3) CF Proxy WebSocket (/apiws, TLS 443 + авто-переход на HTTP 80)
-            //   4) Прямой Fronting/Direct WS (если CF отключён или недоступен) -> Direct TCP
+            //   2) Нативный HTTP/2 Media-ускоритель v2 (Cloudflare /api по TLS:443 с Replay/Poll — работает для всех DC1–DC5,
+            //      запретка автоматически обходит kws*.co.uk:443, cooldown 45с без вечного залипания на 80 порту!)
+            //   3) Прогретый прямой Fronting/Direct WS (149.154.167.220:443 для DC2m/DC4m — надёжный TLS:443 без обрывов 80 порта!)
+            //   4) CF Proxy WebSocket (/apiws — TLS:443 первым, HTTP:80 только как временный резерв) -> Direct TCP
             if (parsed.IsMedia)
             {
-                bool cfPrefersTls = Interlocked.Read(ref _cfTlsWins) >= Interlocked.Read(ref _cfPlainWins);
                 var h2 = Volatile.Read(ref _h2Media);
 
                 // 0a. Если задан свой CF Worker — пробуем его первым
@@ -539,8 +541,7 @@ public sealed class TgWsProxyService : IDisposable
                     && _activeSettings.EnableCfH2Media
                     && _activeSettings.EnableCfProxyFallback
                     && !_activeSettings.DisableCfTls
-                    && !parsed.IsTestDc
-                    && cfPrefersTls)
+                    && !parsed.IsTestDc)
                 {
                     var h2Domain = await h2.AcquireReadyDomainAsync(
                         parsed.DcId, _cfBalancer.GetCandidateDomains(parsed.DcId), ct).ConfigureAwait(false);
@@ -566,7 +567,24 @@ public sealed class TgWsProxyService : IDisposable
                     }
                 }
 
-                // 0c. CF Proxy WebSocket (/apiws) — полноценный дуплексный WS через Cloudflare для всех DC1–DC5
+                // 0c. Если H2 временно недоступен — для DC2m/DC4m сразу берём прогретый Fronting WS (TLS:443),
+                // т.к. он намного стабильнее незашифрованного порта 80 на провайдерах РФ!
+                var mediaWs = await AcquireDirectWsAsync(parsed.DcId, isMedia: true, parsed.IsTestDc, ct).ConfigureAwait(false);
+                if (mediaWs is not null)
+                {
+                    Interlocked.Increment(ref _wsConnections);
+                    _lastRouteSummary = $"{dcTag} → {(_tryFrontingFirst ? "Fronting WS" : "Direct WS")}";
+                    EmitStatus();
+
+                    await using (mediaWs.ConfigureAwait(false))
+                    {
+                        await mediaWs.SendBinaryAsync(relayInit, ct).ConfigureAwait(false);
+                        await BridgeWsAsync(netStream, mediaWs, crypto, splitter, ct).ConfigureAwait(false);
+                    }
+                    return;
+                }
+
+                // 0d. CF Proxy WebSocket (/apiws) — TLS:443 первым, HTTP:80 только на время cooldown
                 if (_activeSettings.EnableCfProxyFallback && !parsed.IsTestDc)
                 {
                     var cfResult = await ConnectCfProxyAsync(parsed.DcId, ct).ConfigureAwait(false);
@@ -851,7 +869,7 @@ public sealed class TgWsProxyService : IDisposable
     {
         int effectiveDc = dc == 203 ? 2 : dc;
         bool allowTls = !_activeSettings.DisableCfTls;
-        bool tlsFirst = Interlocked.Read(ref _cfTlsWins) >= Interlocked.Read(ref _cfPlainWins);
+        bool tlsFirst = allowTls && !IsCfTlsInGlobalCooldown;
         int timeouts = 0;
 
         var candidates = _cfBalancer.GetCandidateDomains(dc);
@@ -1315,6 +1333,7 @@ public sealed class TgWsProxyService : IDisposable
         _bytesDown = 0;
         _cfTlsWins = 0;
         _cfPlainWins = 0;
+        Interlocked.Exchange(ref _cfTlsCooldownUntilUtcTicks, 0);
         _tryFrontingFirst = true;
 
         _h2Media?.ResetState();
